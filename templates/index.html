@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Karaoke Remote Lounge</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+
+    <!-- App Top Bar -->
+    <header class="app-header">
+        <a href="/" class="brand-logo">
+            <div class="brand-icon">
+                <i class="fa-solid fa-microphone-lines"></i>
+            </div>
+            <div class="brand-name">AI KARAOKE</div>
+        </a>
+
+        <div class="header-actions">
+            <div class="status-pill" id="conn-status">
+                <span class="status-dot"></span>
+                <span id="conn-text">Connecting</span>
+            </div>
+            <button class="icon-btn" onclick="openQrModal()" title="Show Wi-Fi QR Code">
+                <i class="fa-solid fa-qrcode"></i>
+            </button>
+            <a href="/tv" target="_blank" class="icon-btn" title="Open TV Display">
+                <i class="fa-solid fa-tv"></i>
+            </a>
+        </div>
+    </header>
+
+    <!-- Singer Profile Banner -->
+    <div class="singer-bar">
+        <div style="display: flex; align-items: center; gap: 8px;">
+            <i class="fa-solid fa-user-astronaut" style="color: var(--accent-cyan);"></i>
+            <span style="color: var(--text-secondary);">Singer:</span>
+            <input type="text" id="singer-name" class="singer-name-input" placeholder="Your Name" onchange="saveSingerName(this.value)">
+        </div>
+        <div style="font-size: 0.75rem; color: var(--text-muted);">
+            <i class="fa-solid fa-wifi"></i> {{ local_ip }}:8000
+        </div>
+    </div>
+
+    <!-- Main App Container -->
+    <main class="container">
+        
+        <!-- Navigation Segmented Tabs -->
+        <nav class="nav-tabs">
+            <button class="nav-tab-btn active" id="tab-btn-search" onclick="switchTab('search')">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <span>Search</span>
+            </button>
+            <button class="nav-tab-btn" id="tab-btn-queue" onclick="switchTab('queue')">
+                <i class="fa-solid fa-list-ol"></i>
+                <span>Queue</span>
+                <span class="tab-badge" id="badge-queue-count">0</span>
+            </button>
+            <button class="nav-tab-btn" id="tab-btn-upload" onclick="switchTab('upload')">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span>Add / File</span>
+            </button>
+        </nav>
+
+        <!-- ================= SEARCH TAB ================= -->
+        <section id="tab-search" class="tab-view">
+            <div class="search-wrapper">
+                <i class="fa-solid fa-search search-icon-left"></i>
+                <input 
+                    type="text" 
+                    id="search-input" 
+                    class="search-input" 
+                    placeholder="Search song title, artist, karaoke..." 
+                    autocomplete="off"
+                    oninput="handleSearchInput(this.value)"
+                    onkeypress="handleSearchKeyPress(event)"
+                >
+                <button id="search-clear" class="search-clear-btn" onclick="clearSearch()">
+                    <i class="fa-solid fa-circle-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Quick Filter Tags -->
+            <div class="tags-scroll">
+                <button class="filter-tag" onclick="quickSearch('Pop Karaoke')">✨ Pop</button>
+                <button class="filter-tag" onclick="quickSearch('Rock Classics')">🎸 Rock</button>
+                <button class="filter-tag" onclick="quickSearch('80s 90s Hits')">📼 80s/90s</button>
+                <button class="filter-tag" onclick="quickSearch('Anime Karaoke')">⚡ Anime</button>
+                <button class="filter-tag" onclick="quickSearch('Acoustic Karaoke')">🌙 Ballad</button>
+                <button class="filter-tag" onclick="quickSearch('Party Hits')">🎉 Party</button>
+            </div>
+
+            <!-- Search Results Container -->
+            <div id="search-results" class="cards-list">
+                <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
+                    <i class="fa-solid fa-music" style="font-size: 2rem; margin-bottom: 12px; opacity: 0.5;"></i>
+                    <p>Type a song or artist above to search YouTube</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= QUEUE TAB ================= -->
+        <section id="tab-queue" class="tab-view" style="display: none;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+                <h3 style="font-size: 1.1rem; font-weight: 700; display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-headphones-simple" style="color: var(--accent-cyan);"></i> Up Next Queue
+                </h3>
+                <span id="queue-header-count" style="font-size: 0.85rem; color: var(--text-muted);">0 songs queued</span>
+            </div>
+
+            <div id="queue-items-list" class="cards-list">
+                <!-- Dynamically populated -->
+            </div>
+        </section>
+
+        <!-- ================= UPLOAD / DIRECT LINK TAB ================= -->
+        <section id="tab-upload" class="tab-view" style="display: none;">
+            <div class="glass-panel" style="padding: 20px; margin-bottom: 18px;">
+                <h4 style="font-size: 1rem; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-link" style="color: var(--accent-cyan);"></i> Add YouTube or Direct Media URL
+                </h4>
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <input type="text" id="direct-url-input" class="search-input" placeholder="https://www.youtube.com/watch?v=..." style="padding-left: 18px;">
+                    <button class="btn-add-queue" style="width: 100%; justify-content: center; padding: 12px;" onclick="submitDirectUrl()">
+                        <i class="fa-solid fa-plus-circle"></i> Add to Queue
+                    </button>
+                </div>
+            </div>
+
+            <div class="glass-panel" style="padding: 20px;">
+                <h4 style="font-size: 1rem; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-file-arrow-up" style="color: var(--accent-magenta);"></i> Upload Local Audio / Video File
+                </h4>
+                <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 14px;">
+                    Supported formats: MP4, MKV, MP3, WAV, FLAC, M4A, WEBM. AI will automatically isolate the backing track!
+                </p>
+                <div style="display: flex; flex-direction: column; gap: 12px;">
+                    <input type="file" id="file-upload-input" accept="video/*,audio/*" style="display: none;" onchange="handleFileSelected(this)">
+                    <button class="glass-panel" style="width: 100%; padding: 24px; text-align: center; border: 2px dashed var(--border-subtle); cursor: pointer; background: rgba(255,255,255,0.02);" onclick="document.getElementById('file-upload-input').click()">
+                        <i class="fa-solid fa-cloud-arrow-up" style="font-size: 2rem; color: var(--accent-cyan); margin-bottom: 8px;"></i>
+                        <div id="file-upload-label" style="font-weight: 600; font-size: 0.9rem;">Tap to select file from device</div>
+                    </button>
+                    <button id="btn-start-upload" class="btn-add-queue" style="width: 100%; justify-content: center; padding: 12px; display: none; background: linear-gradient(135deg, var(--accent-purple), var(--accent-magenta));" onclick="uploadLocalFile()">
+                        <i class="fa-solid fa-upload"></i> Start Upload & Process
+                    </button>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ================= MASTER BOTTOM REMOTE CONTROL DECK ================= -->
+    <div class="master-deck">
+        <div class="deck-container">
+
+            <!-- Now Playing Header -->
+            <div class="deck-now-playing">
+                <div id="deck-thumb" class="np-artwork"></div>
+                <div class="np-meta">
+                    <div id="deck-title" class="np-title">No Track Playing</div>
+                    <div id="deck-subtitle" class="np-subtitle">
+                        <span id="deck-status-text">Queue a song to start</span>
+                    </div>
+                </div>
+                <div id="deck-visualizer" class="sound-wave-bars" style="display: none;">
+                    <div class="sound-bar"></div>
+                    <div class="sound-bar"></div>
+                    <div class="sound-bar"></div>
+                    <div class="sound-bar"></div>
+                </div>
+            </div>
+
+            <!-- Interactive Scrub Timeline -->
+            <div class="scrub-container">
+                <span id="time-current" class="time-label">00:00</span>
+                <input 
+                    type="range" 
+                    id="playback-scrubber" 
+                    class="scrub-slider" 
+                    min="0" 
+                    max="100" 
+                    value="0" 
+                    oninput="handleScrubInput(this.value)"
+                    onchange="handleScrubCommit(this.value)"
+                >
+                <span id="time-total" class="time-label">00:00</span>
+            </div>
+
+            <!-- HERO VOCAL GUIDE & KARAOKE CC SWITCHES -->
+            <div class="deck-switches-row" style="display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 12px;">
+                <button id="hero-vocal-btn" class="hero-vocal-switch vocal-guide-on" onclick="toggleVocalGuide()">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <i id="hero-vocal-icon" class="fa-solid fa-microphone-lines"></i>
+                        <span id="hero-vocal-text">VOCAL GUIDE: ON</span>
+                    </div>
+                    <span class="switch-indicator-pill" id="hero-vocal-pill">ORIGINAL</span>
+                </button>
+
+                <button id="btn-cc-toggle" class="btn-cc-toggle cc-on" onclick="toggleSubtitles()" title="Toggle Karaoke Subtitles on Screen">
+                    <i class="fa-solid fa-closed-captioning"></i>
+                    <span id="cc-pill-text">CC ON</span>
+                </button>
+            </div>
+
+            <!-- Transport & Volume Controls Row -->
+            <div class="deck-controls-row">
+                <button class="deck-ctrl-btn" onclick="sendPlayerAction('restart')" title="Replay Track">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+
+                <button id="btn-play-pause" class="deck-ctrl-btn btn-play-hero" onclick="sendPlayerAction('toggle_pause')" title="Play / Pause">
+                    <i class="fa-solid fa-play"></i>
+                </button>
+
+                <button class="deck-ctrl-btn" onclick="sendPlayerAction('skip')" title="Skip to Next Track">
+                    <i class="fa-solid fa-forward-step"></i>
+                </button>
+
+                <div class="deck-volume-group">
+                    <i class="fa-solid fa-volume-high" style="font-size: 0.85rem; color: var(--text-secondary);"></i>
+                    <input 
+                        type="range" 
+                        id="volume-slider" 
+                        class="volume-slider" 
+                        min="0" 
+                        max="100" 
+                        value="100" 
+                        oninput="handleVolumeChange(this.value)"
+                    >
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- QR Code Modal -->
+    <div id="qr-modal" class="modal-overlay" onclick="closeQrModal(event)">
+        <div class="modal-box" onclick="event.stopPropagation()">
+            <h3 style="font-size: 1.2rem; font-weight: 800; margin-bottom: 6px;">Connect Another Phone</h3>
+            <p style="font-size: 0.8rem; color: var(--text-secondary);">Scan this QR Code on the same Wi-Fi network</p>
+            <img class="qr-preview-img" src="{{ qr_code_url }}" alt="QR Code">
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.95rem; color: var(--accent-cyan); margin-bottom: 16px;">
+                {{ remote_url }}
+            </div>
+            <button class="btn-add-queue" style="width: 100%; justify-content: center; padding: 10px;" onclick="closeQrModal()">
+                Close
+            </button>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script>
+        let ws = null;
+        let currentState = null;
+        let searchTimeout = null;
+        let isScrubbing = false;
+        let vocalGuideOn = true;
+        let subtitlesOn = true;
+
+        // Initialize Singer Name from localStorage
+        function initSingerName() {
+            const saved = localStorage.getItem('karaoke_singer_name');
+            const nameInput = document.getElementById('singer-name');
+            if (saved) {
+                nameInput.value = saved;
+            } else {
+                const randomId = Math.floor(1000 + Math.random() * 9000);
+                const defaultName = `Singer #${randomId}`;
+                nameInput.value = defaultName;
+                localStorage.setItem('karaoke_singer_name', defaultName);
+            }
+        }
+
+        function saveSingerName(val) {
+            const trimmed = val.trim() || 'Guest';
+            localStorage.setItem('karaoke_singer_name', trimmed);
+        }
+
+        function getSingerName() {
+            return localStorage.getItem('karaoke_singer_name') || 'Guest Singer';
+        }
+
+        // WebSocket Connection
+        function initWebSocket() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}/ws`;
+            
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                const connPill = document.getElementById('conn-status');
+                const connText = document.getElementById('conn-text');
+                connText.innerText = "Online";
+                connPill.querySelector('.status-dot').style.background = "var(--accent-emerald)";
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === 'INITIAL_STATE' || data.type === 'STATE_UPDATE') {
+                    renderState(data);
+                }
+            };
+
+            ws.onclose = () => {
+                const connText = document.getElementById('conn-text');
+                connText.innerText = "Reconnecting...";
+                setTimeout(initWebSocket, 2000);
+            };
+        }
+
+        // Render Combined State
+        function renderState(data) {
+            currentState = data;
+
+            // 1. Queue rendering
+            const queueList = document.getElementById('queue-items-list');
+            const queueBadge = document.getElementById('badge-queue-count');
+            const queueHeader = document.getElementById('queue-header-count');
+            const queueCount = data.queue ? data.queue.length : 0;
+            
+            queueBadge.innerText = queueCount;
+            queueHeader.innerText = `${queueCount} song${queueCount === 1 ? '' : 's'} in line`;
+
+            if (!data.queue || data.queue.length === 0) {
+                queueList.innerHTML = `
+                    <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
+                        <i class="fa-solid fa-list-check" style="font-size: 2rem; margin-bottom: 12px; opacity: 0.5;"></i>
+                        <p>The queue is empty! Search YouTube to add your favorite songs.</p>
+                    </div>
+                `;
+            } else {
+                queueList.innerHTML = data.queue.map((song, idx) => {
+                    const isProcessing = ['PENDING', 'DOWNLOADING', 'SEPARATING', 'REMUXING'].includes(song.status);
+                    const isReady = song.status === 'READY';
+                    const isPlaying = song.status === 'PLAYING';
+                    const isFailed = song.status === 'FAILED';
+
+                    return `
+                        <div class="queue-card ${isReady ? 'is-ready' : ''} ${isProcessing ? 'is-processing' : ''} ${isFailed ? 'is-failed' : ''}">
+                            <div class="queue-top-row">
+                                <span class="queue-index">#${idx + 1}</span>
+                                <span class="queue-title">${escapeHtml(song.title)}</span>
+                                <span class="badge-status badge-${song.status}">${song.status}</span>
+                                <div class="queue-actions">
+                                    ${isReady ? `
+                                        <button class="action-btn-sm action-btn-play" title="Play Now" onclick="playSong('${song.id}')">
+                                            <i class="fa-solid fa-play"></i>
+                                        </button>
+                                    ` : ''}
+                                    ${isFailed ? `
+                                        <button class="action-btn-sm action-btn-bump" title="Retry" onclick="retrySong('${song.id}')">
+                                            <i class="fa-solid fa-rotate-right"></i>
+                                        </button>
+                                    ` : ''}
+                                    ${idx > 0 && !isPlaying && !isFailed ? `
+                                        <button class="action-btn-sm action-btn-bump" title="Sing Next" onclick="bumpSong('${song.id}')">
+                                            <i class="fa-solid fa-arrow-up"></i>
+                                        </button>
+                                    ` : ''}
+                                    <button class="action-btn-sm action-btn-delete" title="Remove" onclick="deleteSong('${song.id}')">
+                                        <i class="fa-solid fa-trash-can"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="song-meta" style="margin-top: 4px;">
+                                <span><i class="fa-solid fa-microphone"></i> ${escapeHtml(song.requested_by)}</span>
+                                <span>•</span>
+                                <span><i class="fa-solid fa-clock"></i> ${song.duration}</span>
+                            </div>
+                            ${isProcessing ? `
+                                <div style="font-size: 0.75rem; color: var(--accent-cyan); margin-top: 8px; font-weight: 600;">
+                                    <i class="fa-solid fa-bolt fa-spin"></i> ${escapeHtml(song.status_text)} (${song.progress}%)
+                                </div>
+                                <div class="progress-track">
+                                    <div class="progress-fill" style="width: ${song.progress}%;"></div>
+                                </div>
+                            ` : ''}
+                            ${isFailed ? `
+                                <div style="font-size: 0.75rem; color: var(--accent-rose); margin-top: 8px; font-weight: 600;">
+                                    <i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(song.status_text)}
+                                </div>
+                            ` : ''}
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            // 2. Now Playing Deck rendering
+            const deckTitle = document.getElementById('deck-title');
+            const deckSubtitle = document.getElementById('deck-subtitle');
+            const deckThumb = document.getElementById('deck-thumb');
+            const deckVis = document.getElementById('deck-visualizer');
+            const playBtn = document.getElementById('btn-play-pause');
+
+            if (data.current_song) {
+                deckTitle.innerText = data.current_song.title;
+                deckSubtitle.innerHTML = `<i class="fa-solid fa-user-astronaut"></i> Requested by ${escapeHtml(data.current_song.requested_by)}`;
+                if (data.current_song.thumbnail) {
+                    deckThumb.style.backgroundImage = `url('${data.current_song.thumbnail}')`;
+                } else {
+                    deckThumb.style.backgroundImage = 'none';
+                }
+                deckVis.style.display = (data.player && !data.player.paused) ? 'flex' : 'none';
+            } else {
+                const hasReady = data.queue && data.queue.some(s => s.status === 'READY');
+                if (hasReady) {
+                    deckTitle.innerText = "Songs Ready in Queue!";
+                    deckSubtitle.innerHTML = `<span style="color: var(--accent-emerald); font-weight: 700;">▶ Tap Play to start singing</span>`;
+                } else {
+                    deckTitle.innerText = "No Track Playing";
+                    deckSubtitle.innerText = "Queue a song to start";
+                }
+                deckThumb.style.backgroundImage = 'none';
+                deckVis.style.display = 'none';
+            }
+
+            // 3. Player status & Scrub bar
+            if (data.player) {
+                playBtn.innerHTML = data.player.paused ? 
+                    `<i class="fa-solid fa-play"></i>` : 
+                    `<i class="fa-solid fa-pause"></i>`;
+
+                vocalGuideOn = data.player.vocal_guide_on;
+                updateVocalSwitchUI(vocalGuideOn);
+
+                if (data.player.sub_visibility !== undefined) {
+                    subtitlesOn = data.player.sub_visibility;
+                    updateSubtitlesUI(subtitlesOn);
+                }
+
+                if (!isScrubbing && data.player.duration > 0) {
+                    const scrubber = document.getElementById('playback-scrubber');
+                    scrubber.max = Math.floor(data.player.duration);
+                    scrubber.value = Math.floor(data.player.time_pos);
+
+                    document.getElementById('time-current').innerText = formatSeconds(data.player.time_pos);
+                    document.getElementById('time-total').innerText = formatSeconds(data.player.duration);
+                }
+
+                document.getElementById('volume-slider').value = data.player.volume;
+            }
+        }
+
+        // Instant Vocal Guide UI update
+        function updateVocalSwitchUI(isOn) {
+            const btn = document.getElementById('hero-vocal-btn');
+            const icon = document.getElementById('hero-vocal-icon');
+            const text = document.getElementById('hero-vocal-text');
+            const pill = document.getElementById('hero-vocal-pill');
+
+            if (isOn) {
+                btn.className = "hero-vocal-switch vocal-guide-on";
+                icon.className = "fa-solid fa-microphone-lines";
+                text.innerText = "VOCAL GUIDE: ON";
+                pill.innerText = "ORIGINAL VOCALS";
+            } else {
+                btn.className = "hero-vocal-switch vocal-guide-off";
+                icon.className = "fa-solid fa-music";
+                text.innerText = "INSTRUMENTAL: SOLO";
+                pill.innerText = "KARAOKE BACKING";
+            }
+        }
+
+        // Karaoke Subtitle UI update
+        function updateSubtitlesUI(isOn) {
+            const btn = document.getElementById('btn-cc-toggle');
+            const text = document.getElementById('cc-pill-text');
+            if (!btn) return;
+
+            if (isOn) {
+                btn.className = "btn-cc-toggle cc-on";
+                if (text) text.innerText = "CC ON";
+            } else {
+                btn.className = "btn-cc-toggle cc-off";
+                if (text) text.innerText = "CC OFF";
+            }
+        }
+
+        // Instant Subtitle Toggle
+        function toggleSubtitles() {
+            subtitlesOn = !subtitlesOn;
+            updateSubtitlesUI(subtitlesOn);
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ action: "set_subtitles", value: subtitlesOn }));
+            } else {
+                fetch('/api/player/control', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ action: 'set_subtitles', value: subtitlesOn })
+                });
+            }
+        }
+
+        // Instant Vocal Guide Toggle with WebSocket priority
+        function toggleVocalGuide() {
+            vocalGuideOn = !vocalGuideOn;
+            updateVocalSwitchUI(vocalGuideOn);
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ action: "set_vocal_guide", value: vocalGuideOn }));
+            } else {
+                fetch('/api/player/control', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ action: 'set_vocal_guide', value: vocalGuideOn })
+                });
+            }
+        }
+
+        // Tab Switching
+        function switchTab(tabId) {
+            document.querySelectorAll('.tab-view').forEach(el => el.style.display = 'none');
+            document.querySelectorAll('.nav-tab-btn').forEach(btn => btn.classList.remove('active'));
+
+            document.getElementById(`tab-${tabId}`).style.display = 'block';
+            document.getElementById(`tab-btn-${tabId}`).classList.add('active');
+        }
+
+        // Search Handlers
+        function handleSearchInput(val) {
+            const clearBtn = document.getElementById('search-clear');
+            clearBtn.style.display = val.length > 0 ? 'block' : 'none';
+
+            clearTimeout(searchTimeout);
+            if (val.trim().length >= 2) {
+                searchTimeout = setTimeout(() => executeSearch(val.trim()), 450);
+            }
+        }
+
+        function handleSearchKeyPress(e) {
+            if (e.key === 'Enter') {
+                clearTimeout(searchTimeout);
+                executeSearch(document.getElementById('search-input').value.trim());
+            }
+        }
+
+        function clearSearch() {
+            const input = document.getElementById('search-input');
+            input.value = '';
+            document.getElementById('search-clear').style.display = 'none';
+            document.getElementById('search-results').innerHTML = `
+                <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
+                    <i class="fa-solid fa-music" style="font-size: 2rem; margin-bottom: 12px; opacity: 0.5;"></i>
+                    <p>Type a song or artist above to search YouTube</p>
+                </div>
+            `;
+        }
+
+        function quickSearch(term) {
+            const input = document.getElementById('search-input');
+            input.value = term;
+            document.getElementById('search-clear').style.display = 'block';
+            executeSearch(term);
+        }
+
+        async function executeSearch(query) {
+            if (!query) return;
+            const container = document.getElementById('search-results');
+            container.innerHTML = `
+                <div style="text-align: center; padding: 40px; color: var(--accent-cyan);">
+                    <i class="fa-solid fa-spinner fa-spin" style="font-size: 2rem; margin-bottom: 12px;"></i>
+                    <p style="font-weight: 600;">Searching YouTube for "${escapeHtml(query)}"...</p>
+                </div>
+            `;
+
+            try {
+                const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+                const items = await res.json();
+
+                if (items.length === 0) {
+                    container.innerHTML = `
+                        <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
+                            <i class="fa-solid fa-circle-exclamation" style="font-size: 2rem; margin-bottom: 12px;"></i>
+                            <p>No results found. Try different search terms.</p>
+                        </div>
+                    `;
+                    return;
+                }
+
+                container.innerHTML = items.map(item => `
+                    <div class="song-card">
+                        <img class="song-thumb" src="${item.thumbnail}" alt="Thumbnail" loading="lazy">
+                        <div class="song-details">
+                            <div class="song-title">
+                                ${item.badge ? `<span class="search-badge badge-${item.badge.replace(/\s+/g, '-')}">${escapeHtml(item.badge)}</span>` : ''}
+                                ${escapeHtml(item.title)}
+                            </div>
+                            <div class="song-meta">
+                                <span><i class="fa-brands fa-youtube"></i> ${escapeHtml(item.artist)}</span>
+                                <span>•</span>
+                                <span><i class="fa-solid fa-clock"></i> ${item.duration}</span>
+                            </div>
+                        </div>
+                        <button class="btn-add-queue" onclick="addSongToQueue('${escapeJs(item.title)}', '${escapeJs(item.artist)}', '${escapeJs(item.url)}', '${escapeJs(item.thumbnail)}', '${item.duration}')">
+                            <i class="fa-solid fa-plus"></i> Queue
+                        </button>
+                    </div>
+                `).join('');
+
+            } catch (err) {
+                container.innerHTML = `
+                    <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--accent-rose);">
+                        <i class="fa-solid fa-triangle-exclamation" style="font-size: 2rem; margin-bottom: 12px;"></i>
+                        <p>Search failed. Please check network connection.</p>
+                    </div>
+                `;
+            }
+        }
+
+        // Add song to queue
+        async function addSongToQueue(title, artist, url, thumbnail, duration) {
+            const requester = getSingerName();
+            await fetch('/api/queue/add', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    title: title,
+                    artist: artist,
+                    url: url,
+                    thumbnail: thumbnail,
+                    duration: duration,
+                    requested_by: requester
+                })
+            });
+            switchTab('queue');
+        }
+
+        // Direct URL submission
+        async function submitDirectUrl() {
+            const urlInput = document.getElementById('direct-url-input');
+            const url = urlInput.value.trim();
+            if (!url) return;
+
+            await fetch('/api/queue/add', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    title: 'Direct Link Video',
+                    artist: 'Web Link',
+                    url: url,
+                    requested_by: getSingerName()
+                })
+            });
+
+            urlInput.value = '';
+            switchTab('queue');
+        }
+
+        // File upload handling
+        function handleFileSelected(input) {
+            if (input.files && input.files[0]) {
+                const file = input.files[0];
+                document.getElementById('file-upload-label').innerText = `${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)`;
+                document.getElementById('btn-start-upload').style.display = 'flex';
+            }
+        }
+
+        async function uploadLocalFile() {
+            const fileInput = document.getElementById('file-upload-input');
+            if (!fileInput.files || fileInput.files.length === 0) return;
+
+            const uploadBtn = document.getElementById('btn-start-upload');
+            uploadBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Uploading...`;
+            uploadBtn.disabled = true;
+
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+            formData.append('requested_by', getSingerName());
+
+            try {
+                await fetch('/api/queue/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                fileInput.value = '';
+                document.getElementById('file-upload-label').innerText = "Tap to select file from device";
+                uploadBtn.style.display = 'none';
+                uploadBtn.disabled = false;
+                uploadBtn.innerHTML = `<i class="fa-solid fa-upload"></i> Start Upload & Process`;
+                switchTab('queue');
+            } catch (err) {
+                alert('Upload failed. Try again.');
+                uploadBtn.disabled = false;
+                uploadBtn.innerHTML = `<i class="fa-solid fa-upload"></i> Start Upload & Process`;
+            }
+        }
+
+        async function bumpSong(songId) {
+            await fetch(`/api/queue/bump/${songId}`, { method: 'POST' });
+        }
+
+        async function playSong(songId) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ action: "play_song", song_id: songId }));
+            } else {
+                await fetch(`/api/player/play/${songId}`, { method: 'POST' });
+            }
+        }
+
+        async function deleteSong(songId) {
+            await fetch(`/api/queue/${songId}`, { method: 'DELETE' });
+        }
+
+        async function retrySong(songId) {
+            await fetch(`/api/queue/retry/${songId}`, { method: 'POST' });
+        }
+
+        // Player Actions
+        function sendPlayerAction(action, value = null) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ action: action, value: value }));
+            } else {
+                fetch('/api/player/control', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ action: action, value: value })
+                });
+            }
+        }
+
+        // Timeline Scrubbing
+        function handleScrubInput(val) {
+            isScrubbing = true;
+            document.getElementById('time-current').innerText = formatSeconds(val);
+        }
+
+        function handleScrubCommit(val) {
+            isScrubbing = false;
+            sendPlayerAction('seek', parseFloat(val));
+        }
+
+        function handleVolumeChange(val) {
+            sendPlayerAction('volume', parseInt(val));
+        }
+
+        // QR Code Modal
+        function openQrModal() {
+            document.getElementById('qr-modal').classList.add('active');
+        }
+
+        function closeQrModal(e) {
+            document.getElementById('qr-modal').classList.remove('active');
+        }
+
+        // Utilities
+        function formatSeconds(secs) {
+            if (!secs || isNaN(secs)) return "00:00";
+            const m = Math.floor(secs / 60);
+            const s = Math.floor(secs % 60);
+            return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+        }
+
+        function escapeHtml(str) {
+            return str ? str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") : '';
+        }
+
+        function escapeJs(str) {
+            return str ? str.replace(/'/g, "\\'").replace(/"/g, '\\"') : '';
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initSingerName();
+            initWebSocket();
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+env/
+.env
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Binary & Environment Bundles
+bin/mpv_root/
+bin/mpv
+bin/mpv-appimage
+storage/downloads/*
+!storage/downloads/.gitkeep
+storage/separated/*
+!storage/separated/.gitkeep
+storage/remuxed/*
+!storage/remuxed/.gitkeep
+storage/models/*.onnx
+!storage/models/.gitkeep
+storage/models/download_checks.json
+storage/queue.json
+
+# Generated QR Codes & Temporary files
+static/qr/*.png
+!static/qr/.gitkeep
+*.log
+/tmp/mpv-karaoke.ipc
+
+# OS / Editor Files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
