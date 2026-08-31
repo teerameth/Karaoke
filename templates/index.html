@@ -188,20 +188,54 @@
                 <span id="time-total" class="time-label">00:00</span>
             </div>
 
-            <!-- HERO VOCAL GUIDE & KARAOKE CC SWITCHES -->
-            <div class="deck-switches-row" style="display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 12px;">
-                <button id="hero-vocal-btn" class="hero-vocal-switch vocal-guide-on" onclick="toggleVocalGuide()">
-                    <div style="display: flex; align-items: center; gap: 10px;">
-                        <i id="hero-vocal-icon" class="fa-solid fa-microphone-lines"></i>
-                        <span id="hero-vocal-text">VOCAL GUIDE: ON</span>
-                    </div>
-                    <span class="switch-indicator-pill" id="hero-vocal-pill">ORIGINAL</span>
-                </button>
+            <!-- 3-WAY AUDIO MODE & KARAOKE CC SWITCHES -->
+            <div class="audio-modes-row">
+                <div class="audio-modes-segmented">
+                    <button id="btn-mode-guide" class="mode-pill-btn active-guide" onclick="setAudioMode('guide')" title="Full Original Vocals (100%)">
+                        <i class="fa-solid fa-microphone-lines"></i>
+                        <span>GUIDE</span>
+                    </button>
+                    <button id="btn-mode-lower" class="mode-pill-btn" onclick="setAudioMode('lower')" title="Lower Vocals (Customizable %)">
+                        <i class="fa-solid fa-volume-low"></i>
+                        <span id="mode-lower-label">LOWER 50%</span>
+                    </button>
+                    <button id="btn-mode-inst" class="mode-pill-btn" onclick="setAudioMode('instrumental')" title="Pure Instrumental Karaoke (0% Vocals)">
+                        <i class="fa-solid fa-music"></i>
+                        <span>KARAOKE</span>
+                    </button>
+                </div>
 
                 <button id="btn-cc-toggle" class="btn-cc-toggle cc-on" onclick="toggleSubtitles()" title="Toggle Karaoke Subtitles on Screen">
                     <i class="fa-solid fa-closed-captioning"></i>
                     <span id="cc-pill-text">CC ON</span>
                 </button>
+            </div>
+
+            <!-- ADVANCED VOCAL LEVEL CUSTOMIZER DRAWER -->
+            <div id="vocal-slider-drawer" class="vocal-slider-drawer">
+                <div class="vocal-slider-header">
+                    <div class="vocal-slider-label">
+                        <i class="fa-solid fa-sliders" style="color: var(--accent-cyan);"></i>
+                        <span>VOCAL VOLUME:</span>
+                        <span id="vocal-slider-val" class="vocal-badge">50%</span>
+                    </div>
+                    <div class="vocal-presets-row">
+                        <button class="vocal-preset-chip" onclick="setVocalPreset(25)">25%</button>
+                        <button class="vocal-preset-chip active" id="chip-preset-50" onclick="setVocalPreset(50)">50%</button>
+                        <button class="vocal-preset-chip" onclick="setVocalPreset(75)">75%</button>
+                    </div>
+                </div>
+                <input 
+                    type="range" 
+                    id="vocal-custom-slider" 
+                    class="vocal-custom-slider" 
+                    min="5" 
+                    max="95" 
+                    step="5" 
+                    value="50" 
+                    oninput="handleVocalLevelInput(this.value)"
+                    onchange="handleVocalLevelCommit(this.value)"
+                >
             </div>
 
             <!-- Transport & Volume Controls Row -->
@@ -422,8 +456,9 @@
                     `<i class="fa-solid fa-play"></i>` : 
                     `<i class="fa-solid fa-pause"></i>`;
 
-                vocalGuideOn = data.player.vocal_guide_on;
-                updateVocalSwitchUI(vocalGuideOn);
+                const audioMode = data.player.audio_mode || (data.player.vocal_guide_on ? "guide" : "instrumental");
+                const vocalLevel = data.player.vocal_level !== undefined ? data.player.vocal_level : 50;
+                updateAudioModeUI(audioMode, vocalLevel);
 
                 if (data.player.sub_visibility !== undefined) {
                     subtitlesOn = data.player.sub_visibility;
@@ -443,24 +478,103 @@
             }
         }
 
-        // Instant Vocal Guide UI update
-        function updateVocalSwitchUI(isOn) {
-            const btn = document.getElementById('hero-vocal-btn');
-            const icon = document.getElementById('hero-vocal-icon');
-            const text = document.getElementById('hero-vocal-text');
-            const pill = document.getElementById('hero-vocal-pill');
+        let currentAudioMode = "guide";
+        let currentVocalLevel = 50;
 
-            if (isOn) {
-                btn.className = "hero-vocal-switch vocal-guide-on";
-                icon.className = "fa-solid fa-microphone-lines";
-                text.innerText = "VOCAL GUIDE: ON";
-                pill.innerText = "ORIGINAL VOCALS";
+        // 3-Way Audio Mode UI Update
+        function updateAudioModeUI(mode, level) {
+            currentAudioMode = mode || "guide";
+            if (level !== undefined && level !== null) currentVocalLevel = parseInt(level);
+
+            const btnGuide = document.getElementById('btn-mode-guide');
+            const btnLower = document.getElementById('btn-mode-lower');
+            const btnInst = document.getElementById('btn-mode-inst');
+            const lowerLabel = document.getElementById('mode-lower-label');
+            const drawer = document.getElementById('vocal-slider-drawer');
+            const slider = document.getElementById('vocal-custom-slider');
+            const badge = document.getElementById('vocal-slider-val');
+
+            if (lowerLabel) lowerLabel.innerText = `LOWER ${currentVocalLevel}%`;
+            if (slider && !isScrubbing) slider.value = currentVocalLevel;
+            if (badge) badge.innerText = `${currentVocalLevel}%`;
+
+            if (btnGuide) btnGuide.className = 'mode-pill-btn';
+            if (btnLower) btnLower.className = 'mode-pill-btn';
+            if (btnInst) btnInst.className = 'mode-pill-btn';
+
+            document.querySelectorAll('.vocal-preset-chip').forEach(chip => {
+                const p = parseInt(chip.innerText);
+                chip.classList.toggle('active', p === currentVocalLevel);
+            });
+
+            if (currentAudioMode === 'guide') {
+                if (btnGuide) btnGuide.className = 'mode-pill-btn active-guide';
+                if (drawer) drawer.classList.remove('open');
+            } else if (currentAudioMode === 'lower') {
+                if (btnLower) btnLower.className = 'mode-pill-btn active-lower';
+                if (drawer) drawer.classList.add('open');
             } else {
-                btn.className = "hero-vocal-switch vocal-guide-off";
-                icon.className = "fa-solid fa-music";
-                text.innerText = "INSTRUMENTAL: SOLO";
-                pill.innerText = "KARAOKE BACKING";
+                if (btnInst) btnInst.className = 'mode-pill-btn active-inst';
+                if (drawer) drawer.classList.remove('open');
             }
+        }
+
+        function setAudioMode(mode) {
+            // If already in lower mode and user clicks lower again, toggle drawer visibility
+            if (mode === 'lower' && currentAudioMode === 'lower') {
+                const drawer = document.getElementById('vocal-slider-drawer');
+                if (drawer) drawer.classList.toggle('open');
+                return;
+            }
+
+            currentAudioMode = mode;
+            updateAudioModeUI(mode, currentVocalLevel);
+
+            const payload = { action: "set_audio_mode", mode: mode, vocal_level: currentVocalLevel };
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(payload));
+            } else {
+                fetch('/api/player/control', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload)
+                });
+            }
+        }
+
+        function handleVocalLevelInput(val) {
+            currentVocalLevel = parseInt(val);
+            const badge = document.getElementById('vocal-slider-val');
+            const lowerLabel = document.getElementById('mode-lower-label');
+            if (badge) badge.innerText = `${currentVocalLevel}%`;
+            if (lowerLabel) lowerLabel.innerText = `LOWER ${currentVocalLevel}%`;
+
+            document.querySelectorAll('.vocal-preset-chip').forEach(chip => {
+                const p = parseInt(chip.innerText);
+                chip.classList.toggle('active', p === currentVocalLevel);
+            });
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ action: "set_vocal_level", level: currentVocalLevel }));
+            }
+        }
+
+        function handleVocalLevelCommit(val) {
+            handleVocalLevelInput(val);
+            fetch('/api/player/control', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ action: "set_vocal_level", level: currentVocalLevel })
+            });
+        }
+
+        function setVocalPreset(pct) {
+            const slider = document.getElementById('vocal-custom-slider');
+            if (slider) slider.value = pct;
+            if (currentAudioMode !== 'lower') {
+                setAudioMode('lower');
+            }
+            handleVocalLevelCommit(pct);
         }
 
         // Karaoke Subtitle UI update
@@ -490,22 +604,6 @@
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({ action: 'set_subtitles', value: subtitlesOn })
-                });
-            }
-        }
-
-        // Instant Vocal Guide Toggle with WebSocket priority
-        function toggleVocalGuide() {
-            vocalGuideOn = !vocalGuideOn;
-            updateVocalSwitchUI(vocalGuideOn);
-
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ action: "set_vocal_guide", value: vocalGuideOn }));
-            } else {
-                fetch('/api/player/control', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ action: 'set_vocal_guide', value: vocalGuideOn })
                 });
             }
         }

@@ -100,6 +100,8 @@ class MPVController:
         self.ipc_path = ipc_socket_path
         self.process: Optional[subprocess.Popen] = None
         self.current_aid = 1  # 1 = Guide Vocals, 2 = Instrumental Track
+        self.audio_mode = "guide"  # "guide" | "instrumental" | "lower"
+        self.vocal_level = 50  # percentage 0..100 for "lower" vocal mode (50% default)
         self.sub_visibility = True
         self.last_spawn_time = 0
         self.current_volume = 100
@@ -184,9 +186,8 @@ class MPVController:
     def load_file(self, file_path: str):
         logger.info(f"MPV loading file: {file_path}")
         self.send_command(["loadfile", file_path, "replace"])
-        # Maintain or apply vocal guide setting (aid 1: Vocals, aid 2: Instrumental)
         time.sleep(0.2)
-        self.set_vocal_guide(on=(self.current_aid == 1))
+        self.apply_audio_mode()
         self.set_subtitles(on=self.sub_visibility)
 
     def play(self):
@@ -210,15 +211,40 @@ class MPVController:
         self.current_volume = max(0, min(100, volume))
         self.send_command(["set_property", "volume", self.current_volume])
 
+    def apply_audio_mode(self):
+        """Applies current audio mode (guide, instrumental, or lower vocal mix) to MPV."""
+        if self.audio_mode == "guide":
+            self.current_aid = 1
+            self.send_command(["set_property", "lavfi-complex", ""])
+            self.send_command(["set_property", "aid", 1])
+            logger.info("MPV IPC: Audio mode -> Full Vocal Guide (aid 1)")
+        elif self.audio_mode == "instrumental":
+            self.current_aid = 2
+            self.send_command(["set_property", "lavfi-complex", ""])
+            self.send_command(["set_property", "aid", 2])
+            logger.info("MPV IPC: Audio mode -> Karaoke Instrumental (aid 2)")
+        elif self.audio_mode == "lower":
+            vocal_pct = max(0, min(100, int(self.vocal_level)))
+            w1 = vocal_pct / 100.0
+            w2 = 1.0 - w1
+            lavfi = f"[aid1]volume={w1:.2f}[a1];[aid2]volume={w2:.2f}[a2];[a1][a2]amix=inputs=2:normalize=0[ao]"
+            self.send_command(["set_property", "lavfi-complex", lavfi])
+            logger.info(f"MPV IPC: Audio mode -> Lower Vocal ({vocal_pct}%) [w1={w1:.2f}, w2={w2:.2f}]")
+
+    def set_audio_mode(self, mode: str, vocal_level: Optional[int] = None):
+        if mode in ["guide", "instrumental", "lower"]:
+            self.audio_mode = mode
+        if vocal_level is not None:
+            self.vocal_level = max(0, min(100, int(vocal_level)))
+        self.apply_audio_mode()
+
+    def set_vocal_level(self, level: int):
+        self.vocal_level = max(0, min(100, int(level)))
+        if self.audio_mode == "lower":
+            self.apply_audio_mode()
+
     def set_vocal_guide(self, on: bool):
-        """
-        Instant Seamless Audio Track Toggle:
-          Track 1 (aid 1): Original Stereo Audio (Guide Vocals)
-          Track 2 (aid 2): Separated Instrumental Track
-        """
-        self.current_aid = 1 if on else 2
-        logger.info(f"MPV IPC: Switching audio track to aid {self.current_aid} ({'Vocal Guide' if on else 'Instrumental'})")
-        return self.send_command(["set_property", "aid", self.current_aid])
+        self.set_audio_mode("guide" if on else "instrumental")
 
     def toggle_subtitles(self):
         self.sub_visibility = not self.sub_visibility
@@ -249,7 +275,9 @@ class MPVController:
             "eof_reached": eof.get("data", False) if eof and eof.get("data") is not None else False,
             "aid": aid.get("data", self.current_aid) if aid and aid.get("data") is not None else self.current_aid,
             "volume": vol.get("data", self.current_volume) if vol and vol.get("data") is not None else self.current_volume,
-            "vocal_guide_on": (self.current_aid == 1),
+            "audio_mode": self.audio_mode,
+            "vocal_level": self.vocal_level,
+            "vocal_guide_on": (self.audio_mode == "guide"),
             "sub_visibility": (sub_vis.get("data") in [True, "yes"] if sub_vis and "data" in sub_vis else self.sub_visibility),
         }
 
@@ -639,9 +667,21 @@ async def player_control(payload: dict):
         mpv_player.seek(float(value), absolute=True)
     elif action == "volume":
         mpv_player.set_volume(int(value))
+    elif action == "set_audio_mode":
+        mode = payload.get("mode") or value or "guide"
+        vocal_lvl = payload.get("vocal_level")
+        mpv_player.set_audio_mode(mode, vocal_lvl)
+    elif action == "set_vocal_level":
+        level = int(payload.get("level") or value or 50)
+        mpv_player.set_vocal_level(level)
     elif action == "toggle_vocal_guide":
-        new_state = not (mpv_player.current_aid == 1)
-        mpv_player.set_vocal_guide(on=new_state)
+        # Cycle between guide -> lower -> instrumental
+        if mpv_player.audio_mode == "guide":
+            mpv_player.set_audio_mode("lower")
+        elif mpv_player.audio_mode == "lower":
+            mpv_player.set_audio_mode("instrumental")
+        else:
+            mpv_player.set_audio_mode("guide")
     elif action == "set_vocal_guide":
         on_flag = True if value in [True, "on", 1, "1"] else False
         mpv_player.set_vocal_guide(on=on_flag)

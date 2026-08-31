@@ -514,14 +514,31 @@
                     document.getElementById('hud-disc').style.backgroundImage = `url('${data.current_song.thumbnail}')`;
                 }
 
-                // Vocal Guide Pill status
+                // Audio Mode Pill status (Guide / Lower % / Instrumental)
                 const vocalPill = document.getElementById('hud-vocal-pill');
-                if (data.player && data.player.vocal_guide_on) {
-                    vocalPill.className = 'hud-vocal-pill vocal-on';
-                    vocalPill.innerHTML = `<i class="fa-solid fa-microphone-lines"></i> VOCAL GUIDE: ON`;
-                } else {
-                    vocalPill.className = 'hud-vocal-pill vocal-off';
-                    vocalPill.innerHTML = `<i class="fa-solid fa-music"></i> INSTRUMENTAL: SOLO`;
+                if (data.player) {
+                    const mode = data.player.audio_mode || (data.player.vocal_guide_on ? 'guide' : 'instrumental');
+                    const level = data.player.vocal_level !== undefined ? data.player.vocal_level : 50;
+
+                    if (mode === 'guide') {
+                        vocalPill.className = 'hud-vocal-pill vocal-on';
+                        vocalPill.style.background = 'linear-gradient(135deg, rgba(0, 184, 148, 0.25), rgba(0, 245, 160, 0.35))';
+                        vocalPill.style.borderColor = 'rgba(0, 245, 160, 0.6)';
+                        vocalPill.style.color = 'var(--accent-emerald)';
+                        vocalPill.innerHTML = `<i class="fa-solid fa-microphone-lines"></i> FULL VOCALS`;
+                    } else if (mode === 'lower') {
+                        vocalPill.className = 'hud-vocal-pill vocal-lower';
+                        vocalPill.style.background = 'linear-gradient(135deg, rgba(0, 242, 254, 0.25), rgba(79, 172, 254, 0.35))';
+                        vocalPill.style.borderColor = 'rgba(0, 242, 254, 0.6)';
+                        vocalPill.style.color = 'var(--accent-cyan)';
+                        vocalPill.innerHTML = `<i class="fa-solid fa-volume-low"></i> VOCALS ${level}%`;
+                    } else {
+                        vocalPill.className = 'hud-vocal-pill vocal-off';
+                        vocalPill.style.background = 'linear-gradient(135deg, rgba(121, 40, 202, 0.25), rgba(255, 0, 127, 0.35))';
+                        vocalPill.style.borderColor = 'rgba(255, 0, 127, 0.6)';
+                        vocalPill.style.color = 'var(--accent-magenta)';
+                        vocalPill.innerHTML = `<i class="fa-solid fa-music"></i> INSTRUMENTAL`;
+                    }
                 }
 
                 // Subtitle CC Pill status
