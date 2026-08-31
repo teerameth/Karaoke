@@ -212,7 +212,7 @@ class MPVController:
         self.send_command(["set_property", "volume", self.current_volume])
 
     def apply_audio_mode(self):
-        """Applies current audio mode (guide, instrumental, or lower vocal mix) to MPV."""
+        """Applies current audio mode (guide, instrumental, or lower vocal mix) to MPV with loudness compensation."""
         if self.audio_mode == "guide":
             self.current_aid = 1
             self.send_command(["set_property", "lavfi-complex", ""])
@@ -220,13 +220,13 @@ class MPVController:
             logger.info("MPV IPC: Audio mode -> Full Vocal Guide (aid 1)")
         elif self.audio_mode == "instrumental":
             self.current_aid = 2
-            self.send_command(["set_property", "lavfi-complex", ""])
-            self.send_command(["set_property", "aid", 2])
-            logger.info("MPV IPC: Audio mode -> Karaoke Instrumental (aid 2)")
+            # Apply +3.2dB (1.45x) gain compensation so non-vocal instrumental loudness matches the original commercial mix
+            self.send_command(["set_property", "lavfi-complex", "[aid2]volume=1.45[ao]"])
+            logger.info("MPV IPC: Audio mode -> Karaoke Instrumental (aid 2 + gain-compensated)")
         elif self.audio_mode == "lower":
             vocal_pct = max(0, min(100, int(self.vocal_level)))
             w1 = vocal_pct / 100.0
-            w2 = 1.0 - w1
+            w2 = (1.0 - w1) * 1.45  # Compensate instrumental loudness loss
             lavfi = f"[aid1]volume={w1:.2f}[a1];[aid2]volume={w2:.2f}[a2];[a1][a2]amix=inputs=2:normalize=0[ao]"
             self.send_command(["set_property", "lavfi-complex", lavfi])
             logger.info(f"MPV IPC: Audio mode -> Lower Vocal ({vocal_pct}%) [w1={w1:.2f}, w2={w2:.2f}]")
