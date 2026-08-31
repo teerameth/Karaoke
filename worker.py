@@ -677,9 +677,12 @@ class KaraokeWorker:
                 logger.info(f"Loading high-accuracy faster-whisper ({model_choice}) on {device}...")
                 self._whisper_model = WhisperModel(model_choice, device=device, compute_type="float16" if device == "cuda" else "int8")
 
+            logger.info(f"🎤 Running STT strictly on isolated vocals stem: {vocal_wav_path} (language={language or 'auto'})")
             transcribe_kwargs = {
                 "beam_size": 5,
                 "word_timestamps": True,
+                "vad_filter": True,
+                "vad_parameters": dict(min_silence_duration_ms=400),
                 "condition_on_previous_text": False,
             }
             if language:
