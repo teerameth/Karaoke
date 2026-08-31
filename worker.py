@@ -452,6 +452,68 @@ class KaraokeWorker:
 
             candidates = list(DOWNLOAD_DIR.glob(f"{song.id}.*"))
             media_files = [f for f in candidates if f.suffix.lower() in valid_media_exts]
+
+            # If still empty, perform automated intelligent YouTube search fallback
+            if not media_files and (song.title or song.artist):
+                query = f"{song.title} {song.artist}".strip()
+                logger.warning(f"Direct URL download failed. Searching YouTube fallback for query: '{query}'...")
+                search_cmd = [
+                    ytdlp_bin,
+                    "--flat-playlist",
+                    "--dump-json",
+                    "--default-search", "ytsearch5",
+                    f"ytsearch5:{query}"
+                ]
+                proc_s = await asyncio.create_subprocess_exec(
+                    *search_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
+                )
+                stdout_s, _ = await proc_s.communicate()
+
+                fallback_urls = []
+                for line in stdout_s.decode().splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        data = json.loads(line)
+                        vid = data.get("id")
+                        vurl = data.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else None)
+                        if vurl and vurl != song.source_url:
+                            fallback_urls.append(vurl)
+                    except Exception:
+                        pass
+
+                for fb_url in fallback_urls[:3]:
+                    logger.info(f"Attempting download from search fallback URL: {fb_url}")
+                    dl_cmd = [
+                        ytdlp_bin,
+                        "--no-playlist",
+                        "--ignore-errors",
+                        "--no-warnings",
+                        "--extractor-args", "youtube:player_client=android,web,ios",
+                        "--format", "bestvideo[vcodec!=none]+bestaudio/bestvideo+bestaudio/best[vcodec!=none]/best/ba/b",
+                        "--merge-output-format", "mp4",
+                        "--write-thumbnail",
+                        "--convert-thumbnails", "jpg",
+                        "--write-subs",
+                        "--sub-langs", "th,en",
+                        "--convert-subs", "srt",
+                    ]
+                    if node_bin:
+                        dl_cmd.extend(["--js-runtimes", f"node:{node_bin}"])
+                    dl_cmd.extend(["-o", out_template, fb_url])
+
+                    proc_dl = await asyncio.create_subprocess_exec(
+                        *dl_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
+                    )
+                    await proc_dl.communicate()
+
+                    candidates = list(DOWNLOAD_DIR.glob(f"{song.id}.*"))
+                    media_files = [f for f in candidates if f.suffix.lower() in valid_media_exts]
+                    if media_files:
+                        logger.info(f"Search fallback download succeeded with: {fb_url}")
+                        song.source_url = fb_url
+                        break
+
             if not media_files:
                 raise RuntimeError(f"yt-dlp download failed: {stderr_fb.decode() if stderr_fb else stderr.decode() if stderr else 'No file produced'}")
 
@@ -665,11 +727,11 @@ class KaraokeWorker:
         logger.info(f"Target language detected for '{title}': {target_lang or 'auto'}")
 
         # 1. Search for downloaded subtitle files (.srt, .vtt, .ass)
-        candidates = (
-            list(DOWNLOAD_DIR.glob(f"{song_id}.*.srt"))
-            + list(DOWNLOAD_DIR.glob(f"{song_id}.*.vtt"))
-            + list(DOWNLOAD_DIR.glob(f"{song_id}.*.ass"))
-        )
+        all_download_files = list(DOWNLOAD_DIR.iterdir()) if DOWNLOAD_DIR.exists() else []
+        candidates = [
+            f for f in all_download_files 
+            if f.name.startswith(song_id) and f.suffix.lower() in [".srt", ".vtt", ".ass"]
+        ]
 
         # Convert .vtt/.ass to .srt if found
         for non_srt in candidates:
@@ -683,7 +745,10 @@ class KaraokeWorker:
                     await proc.communicate()
 
         # All available .srt files for this song (ignoring any legacy _ai_karaoke.srt)
-        srt_files = [f for f in DOWNLOAD_DIR.glob(f"{song_id}.*.srt") if "_ai_karaoke" not in f.name]
+        srt_files = [
+            f for f in DOWNLOAD_DIR.iterdir() 
+            if f.name.startswith(song_id) and f.suffix.lower() == ".srt" and "_ai_karaoke" not in f.name
+        ] if DOWNLOAD_DIR.exists() else []
         if srt_files:
             # Language ranking function
             def srt_rank(f: Path) -> tuple:
