@@ -173,6 +173,8 @@ class KaraokeWorker:
         self.queue_file = STORAGE_DIR / "queue.json"
         self._separator_instance = None
         self._current_model_name = "UVR_MDXNET_KARA_2.onnx"
+        self._whisper_model_name = os.environ.get("WHISPER_MODEL", "large-v3-turbo")
+        self._whisper_model = None
         self._load_queue()
         self._init_separator()
 
@@ -671,8 +673,9 @@ class KaraokeWorker:
             import torch
             device = "cuda" if torch.cuda.is_available() else "cpu"
             if not hasattr(self, "_whisper_model") or self._whisper_model is None:
-                logger.info(f"Loading faster-whisper on {device} for karaoke subtitle generation...")
-                self._whisper_model = WhisperModel("base", device=device, compute_type="float16" if device == "cuda" else "int8")
+                model_choice = getattr(self, "_whisper_model_name", "large-v3-turbo")
+                logger.info(f"Loading high-accuracy faster-whisper ({model_choice}) on {device}...")
+                self._whisper_model = WhisperModel(model_choice, device=device, compute_type="float16" if device == "cuda" else "int8")
 
             transcribe_kwargs = {
                 "beam_size": 5,
