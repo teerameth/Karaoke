@@ -1,5 +1,6 @@
 import os
 import sys
+import re
 import time
 import json
 import asyncio
@@ -10,6 +11,19 @@ import uuid
 import ctypes
 from pathlib import Path
 from typing import Dict, List, Optional, Callable
+
+def detect_song_language(title: str, artist: str = "") -> Optional[str]:
+    """Detects target language based on Thai, Japanese, Korean, Chinese script patterns in title/artist."""
+    text = f"{title} {artist}"
+    if re.search(r"[\u0e00-\u0e7f]", text):
+        return "th"
+    if re.search(r"[\u3040-\u30ff\u31f0-\u31ff]", text):
+        return "ja"
+    if re.search(r"[\uac00-\ud7af\u1100-\u11ff]", text):
+        return "ko"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh"
+    return None
 
 # Dynamic NVIDIA CUDA & cuDNN library preloader for 100% GPU acceleration
 _venv_nvidia = Path(__file__).resolve().parent / "venv" / "lib"
@@ -341,7 +355,7 @@ class KaraokeWorker:
             song.status_text = "Processing karaoke subtitles & remuxing container..."
             await self.notify_update()
 
-            sub_path = await self._find_or_extract_subtitles(song.id, song.vocals_path)
+            sub_path = await self._find_or_extract_subtitles(song.id, song.vocals_path, song.title, song.artist)
             song.subtitle_path = sub_path or ""
 
             mkv_path = await self._remux_dual_track(
@@ -648,7 +662,7 @@ class KaraokeWorker:
         hrs, mins = divmod(mins, 60)
         return f"{hrs:02d}:{mins:02d}:{secs:02d},{millis:03d}"
 
-    def _transcribe_vocals_to_srt(self, vocal_wav_path: str, song_id: str) -> Optional[str]:
+    def _transcribe_vocals_to_srt(self, vocal_wav_path: str, song_id: str, language: Optional[str] = None) -> Optional[str]:
         """Generates synchronized SRT subtitles from isolated vocal audio using faster-whisper on CUDA."""
         if not vocal_wav_path or not os.path.exists(vocal_wav_path):
             return None
@@ -660,7 +674,16 @@ class KaraokeWorker:
                 logger.info(f"Loading faster-whisper on {device} for karaoke subtitle generation...")
                 self._whisper_model = WhisperModel("base", device=device, compute_type="float16" if device == "cuda" else "int8")
 
-            segments, info = self._whisper_model.transcribe(vocal_wav_path, beam_size=5, word_timestamps=True)
+            transcribe_kwargs = {
+                "beam_size": 5,
+                "word_timestamps": True,
+                "condition_on_previous_text": False,
+            }
+            if language:
+                transcribe_kwargs["language"] = language
+                logger.info(f"Whisper transcription constrained to language: '{language}'")
+
+            segments, info = self._whisper_model.transcribe(vocal_wav_path, **transcribe_kwargs)
             srt_path = DOWNLOAD_DIR / f"{song_id}_ai_karaoke.srt"
 
             written_lines = 0
@@ -677,18 +700,21 @@ class KaraokeWorker:
                     written_lines += 1
 
             if written_lines > 0:
-                logger.info(f"AI subtitle transcription successful: {srt_path} ({written_lines} lines)")
+                logger.info(f"AI subtitle transcription successful ({info.language}): {srt_path} ({written_lines} lines)")
                 return str(srt_path)
             return None
         except Exception as e:
             logger.warning(f"AI subtitle generation skipped or failed: {e}")
             return None
 
-    async def _find_or_extract_subtitles(self, song_id: str, vocal_path: str) -> Optional[str]:
+    async def _find_or_extract_subtitles(self, song_id: str, vocal_path: str, title: str = "", artist: str = "") -> Optional[str]:
         """
         Locates downloaded YouTube subtitles or runs faster-whisper AI vocal transcription.
-        Converts .vtt to .srt if necessary.
+        Prioritizes the native song language (e.g. Thai subtitles for Thai songs).
         """
+        target_lang = detect_song_language(title, artist)
+        logger.info(f"Target language detected for '{title}': {target_lang or 'auto'}")
+
         # 1. Search for downloaded subtitle files (.srt, .vtt, .ass)
         candidates = (
             list(DOWNLOAD_DIR.glob(f"{song_id}.*.srt"))
@@ -696,31 +722,61 @@ class KaraokeWorker:
             + list(DOWNLOAD_DIR.glob(f"{song_id}.*.ass"))
         )
 
-        # Prefer direct .srt
-        srt_files = [f for f in candidates if f.suffix.lower() == ".srt"]
-        if srt_files:
-            srt_files.sort(key=lambda x: os.path.getsize(x), reverse=True)
-            logger.info(f"Found YouTube subtitle file: {srt_files[0]}")
-            return str(srt_files[0])
-
         # Convert .vtt to .srt if found
-        vtt_files = [f for f in candidates if f.suffix.lower() == ".vtt"]
-        if vtt_files:
-            target_srt = DOWNLOAD_DIR / f"{song_id}_yt.srt"
-            cmd = ["ffmpeg", "-y", "-i", str(vtt_files[0]), str(target_srt)]
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            await proc.communicate()
-            if target_srt.exists() and os.path.getsize(target_srt) > 10:
-                logger.info(f"Converted YouTube VTT subtitle to SRT: {target_srt}")
-                return str(target_srt)
+        for non_srt in candidates:
+            if non_srt.suffix.lower() in [".vtt", ".ass"]:
+                out_srt = DOWNLOAD_DIR / f"{non_srt.stem}.srt"
+                if not out_srt.exists():
+                    cmd = ["ffmpeg", "-y", "-i", str(non_srt), str(out_srt)]
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                    )
+                    await proc.communicate()
 
-        # 2. Fallback: Run AI vocal transcription on isolated vocal stem
+        # All available .srt files for this song
+        srt_files = list(DOWNLOAD_DIR.glob(f"{song_id}.*.srt"))
+        if srt_files:
+            # Language ranking function
+            def srt_rank(f: Path) -> tuple:
+                fname = f.name.lower()
+                # If Thai song: prioritize Thai captions
+                if target_lang == "th":
+                    if any(k in fname for k in [".th.", ".tha.", "thai", "-th."]):
+                        return (0, -os.path.getsize(f))
+                    if any(k in fname for k in [".en.", "english", "-en."]):
+                        return (3, -os.path.getsize(f))  # Strongly de-prioritize English for Thai songs
+                    return (1, -os.path.getsize(f))
+                elif target_lang == "ja":
+                    if any(k in fname for k in [".ja.", ".jpn.", "japanese", "-ja."]):
+                        return (0, -os.path.getsize(f))
+                    return (1, -os.path.getsize(f))
+                elif target_lang == "ko":
+                    if any(k in fname for k in [".ko.", ".kor.", "korean", "-ko."]):
+                        return (0, -os.path.getsize(f))
+                    return (1, -os.path.getsize(f))
+                elif target_lang == "zh":
+                    if any(k in fname for k in [".zh.", ".chi.", "chinese", "-zh."]):
+                        return (0, -os.path.getsize(f))
+                    return (1, -os.path.getsize(f))
+                else:
+                    return (0, -os.path.getsize(f))
+
+            srt_files.sort(key=srt_rank)
+            top_srt = srt_files[0]
+            top_name = top_srt.name.lower()
+
+            # If it's a Thai song and only English subtitles were found on YouTube, skip and use AI Thai transcription
+            if target_lang == "th" and any(k in top_name for k in [".en.", "english", "-en."]):
+                logger.info(f"Only English YouTube captions found for Thai song. Falling back to AI Thai vocal transcription...")
+            else:
+                logger.info(f"Selected matching YouTube subtitle file: {top_srt}")
+                return str(top_srt)
+
+        # 2. Fallback: Run AI vocal transcription on isolated vocal stem constrained to target language
         if vocal_path and os.path.exists(vocal_path):
-            logger.info(f"No YouTube subtitles found. Running faster-whisper AI transcription on vocals...")
+            logger.info(f"Running faster-whisper AI vocal transcription (language='{target_lang or 'auto'}')...")
             loop = asyncio.get_running_loop()
-            ai_srt = await loop.run_in_executor(None, self._transcribe_vocals_to_srt, vocal_path, song_id)
+            ai_srt = await loop.run_in_executor(None, self._transcribe_vocals_to_srt, vocal_path, song_id, target_lang)
             return ai_srt
         return None
 
