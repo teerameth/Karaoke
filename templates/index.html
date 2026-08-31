@@ -233,6 +233,10 @@
                     max="95" 
                     step="5" 
                     value="50" 
+                    onmousedown="isDraggingVocalSlider = true"
+                    ontouchstart="isDraggingVocalSlider = true"
+                    onmouseup="isDraggingVocalSlider = false"
+                    ontouchend="isDraggingVocalSlider = false"
                     oninput="handleVocalLevelInput(this.value)"
                     onchange="handleVocalLevelCommit(this.value)"
                 >
@@ -480,6 +484,7 @@
 
         let currentAudioMode = "guide";
         let currentVocalLevel = 50;
+        let isDraggingVocalSlider = false;
 
         // 3-Way Audio Mode UI Update
         function updateAudioModeUI(mode, level) {
@@ -495,7 +500,7 @@
             const badge = document.getElementById('vocal-slider-val');
 
             if (lowerLabel) lowerLabel.innerText = `LOWER ${currentVocalLevel}%`;
-            if (slider && !isScrubbing) slider.value = currentVocalLevel;
+            if (slider && !isDraggingVocalSlider && !isScrubbing) slider.value = currentVocalLevel;
             if (badge) badge.innerText = `${currentVocalLevel}%`;
 
             if (btnGuide) btnGuide.className = 'mode-pill-btn';

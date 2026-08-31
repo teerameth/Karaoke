@@ -736,9 +736,22 @@ async def websocket_endpoint(websocket: WebSocket):
                 else:
                     mpv_player.toggle_pause()
                 await broadcast_state()
+            elif action == "set_audio_mode":
+                mode = data.get("mode") or value or "guide"
+                vocal_lvl = data.get("vocal_level")
+                mpv_player.set_audio_mode(mode, vocal_lvl)
+                await broadcast_state()
+            elif action == "set_vocal_level":
+                level = int(data.get("level") or value or 50)
+                mpv_player.set_vocal_level(level)
+                await broadcast_state()
             elif action == "toggle_vocal_guide":
-                new_state = not (mpv_player.current_aid == 1)
-                mpv_player.set_vocal_guide(on=new_state)
+                if mpv_player.audio_mode == "guide":
+                    mpv_player.set_audio_mode("lower")
+                elif mpv_player.audio_mode == "lower":
+                    mpv_player.set_audio_mode("instrumental")
+                else:
+                    mpv_player.set_audio_mode("guide")
                 await broadcast_state()
             elif action == "set_vocal_guide":
                 on_flag = True if value in [True, "on", 1, "1"] else False
