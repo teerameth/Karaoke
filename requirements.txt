@@ -13,3 +13,6 @@ python-multipart>=0.0.6
 torch>=2.0.0
 onnxruntime-gpu>=1.16.0
 numpy
+scipy>=1.10.0
+librosa>=0.10.0
+soundfile>=0.12.0

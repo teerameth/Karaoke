@@ -14,7 +14,7 @@ A full-stack, AI-powered local Karaoke Web App and Player designed for Ubuntu Li
 
 - ⚡ **CUDA AI Vocal Separation:** Background worker leverages `audio-separator` with ONNX Runtime GPU / CUDA on NVIDIA RTX GPUs (e.g. RTX 4060) to isolate vocals in ~15–20 seconds per song using the `UVR_MDXNET_KARA_2` model.
 - 🎚️ **Instant Zero-Latency Vocal Guide Toggle:** Muxes songs into dual-track MKVs (Track 1: Guide Vocals, Track 2: Instrumental). Users can toggle the vocal guide ON/OFF on their phones with **zero playback interruption or buffering** via MPV IPC.
-- 🔤 **Automated Karaoke Subtitles & AI Transcription:** Downloads synchronized YouTube closed captions/subtitles or automatically transcribes vocals with **`faster-whisper` on CUDA GPU** when captions are unavailable. Subtitles are muxed directly into the MKV container.
+- 🔤 **Language-Aware Karaoke Subtitles:** Downloads synchronized YouTube closed captions and picks the track matching the song's own language (Thai captions for Thai songs, etc.), then muxes it straight into the MKV container. AI vocal transcription is intentionally disabled — only authentic captions are used.
 - 💬 **Live CC Subtitle Toggle:** Switch subtitles ON/OFF instantly from the Mobile Remote deck or view the live CC status on the TV HUD. Subtitles are styled with bold yellow karaoke text with black border.
 - 🎬 **Official MV Prioritization & Search Badges:** Search automatically prioritizes official music videos and karaoke versions with colorful badges (`OFFICIAL MV`, `KARAOKE MV`, `LYRIC VIDEO`, `OFFICIAL AUDIO`).
 - 🖼️ **Still Image Fallback for Audio Tracks:** If an official video stream is not available, the system automatically loops the high-resolution song cover thumbnail into a crisp 1080p video container.
@@ -22,6 +22,10 @@ A full-stack, AI-powered local Karaoke Web App and Player designed for Ubuntu Li
 - 📺 **Dedicated TV / Splash Display:** Visual display mode for the living room TV (`/tv`) with audio visualizers, dynamic starfield particles, Now-Playing HUD, and on-screen QR code for guests to connect.
 - 🎬 **MPV Hardware-Accelerated Output:** Native HDMI video playback with automatic full-screen support and IPC socket control (`/tmp/mpv-karaoke.ipc`).
 - 🔄 **Queue Management & Sing Next:** Priority "Sing Next" bump, instant "Play Now" on ready songs, retry failed downloads, track skipping, and queue persistence across server restarts.
+- ⚡ **Persistent Song Cache:** Every processed song is stored under a stable content key (YouTube video id or file hash). Re-queueing a song that has been sung before skips downloading, AI separation, remuxing and analysis entirely — it is playable **instantly**. Interrupted jobs also resume per stage instead of starting over.
+- 🗂️ **Library & Cache Manager:** Browse everything on disk from your phone with per-song size, subtitle/scoring availability, play counts and high scores. Delete individual songs, or purge unindexed leftovers from earlier sessions in one tap.
+- 🎯 **Real-Time Vocal Scoring (out of 1,000,000):** The singer's microphone is pitch-tracked live and matched against the note track extracted from the song's AI-isolated vocal stem. Live judgements (`PERFECT` / `GREAT` / `GOOD` / `OK` / `MISS`), combos, letter grade and a final scorecard — with a scrolling pitch ribbon on the TV showing the melody against your voice.
+- 🔊 **Native Audio Device Selection:** Pick the speaker/HDMI output and the microphone input directly in the web UI, with a live input-level meter. Output switching applies mid-song without interrupting playback.
 
 ---
 
@@ -43,8 +47,51 @@ A full-stack, AI-powered local Karaoke Web App and Player designed for Ubuntu Li
                                   |  - yt-dlp + Node.js Engine  |
                                   |  - CUDA AI Vocal Separator  |
                                   |  - FFmpeg Dual-Track Muxer  |
-                                  +-----------------------------+
+                                  |  - Reference Pitch Analyser |
+                                  +--------------+--------------+
+                                                 |
+                        +------------------------+------------------------+
+                        |                                                 |
+            +-----------v-----------+                     +---------------v---------------+
+            |   Song Cache/Library  |                     |   Live Scoring Engine         |
+            | storage/library.json  |                     | ffmpeg mic capture -> YIN     |
+            | keyed by video id or  |                     | vs. cached reference notes    |
+            | file content hash     |                     | -> score out of 1,000,000     |
+            +-----------------------+                     +-------------------------------+
 ```
+
+### How caching works
+
+Songs are stored by a **content key**, not by a random queue id:
+
+| Source | Cache key |
+|---|---|
+| YouTube (any URL form: `watch?v=`, `youtu.be`, `shorts`, `embed`) | `yt_<video_id>` |
+| Other direct URL | `url_<sha1 of URL>` |
+| Uploaded file | `file_<hash of size + first 8 MB>` |
+
+All artefacts for a song share that key (`yt_abc.mp4`, `yt_abc_vocals.wav`,
+`yt_abc_karaoke.mkv`, `yt_abc_pitch.json`), so the pipeline can skip any stage whose
+output already exists. A song sung last week starts in **milliseconds** instead of the
+usual download + separation time.
+
+### How scoring works
+
+1. During processing, `pitch.py` runs a probabilistic YIN (pYIN) analysis over the
+   **AI-isolated vocal stem** — not the full mix — producing a per-frame reference melody
+   at 16 ms resolution plus discrete note events for the on-screen ribbon. Pitches far
+   outside the lead vocalist's register are discarded as separator bleed.
+2. During playback, `scoring.py` captures the selected microphone through ffmpeg and
+   estimates the singer's pitch every 32 ms with an FFT-accelerated YIN detector
+   (~0.3 ms per frame).
+3. Each reference frame is worth `1,000,000 / (total sung frames)` points, awarded by how
+   close the singer was in cents. Octave errors are ignored by default, so a bass can sing
+   a soprano line. Scoring is anchored to MPV's real playback position and compensated for
+   microphone delay.
+
+> **Tip:** switch the audio mode to **KARAOKE** (or **LOWER**) while scoring. In **GUIDE**
+> mode the original vocals play through the speakers and the microphone will hear and
+> score *them* rather than you. The remote shows a warning when this happens.
 
 ---
 
@@ -156,6 +203,45 @@ The console will display the server network addresses:
 - **Scrubber & Volume:** Drag the seek bar to jump to specific points in the song or adjust master volume.
 - **Skip Track:** Tap **<i class="fa-solid fa-forward-step"></i> Skip** to immediately transition to the next ready song.
 
+### 6. Audio Devices (Audio tab)
+
+Open the **Audio** tab on the remote to route sound natively — no `pavucontrol` needed:
+
+- **Speaker / Output Device** — every device MPV can play to (HDMI, analog, Bluetooth,
+  PipeWire sinks). Changing it applies instantly, even mid-song, and is remembered.
+- **Microphone / Input Device** — the capture device used for scoring. Monitor sources
+  are listed with a 🔁 icon so you can test scoring without a physical microphone.
+- **Input Level** — tap *Start Test* and sing; the meter confirms the microphone is live
+  before anyone starts a song.
+
+### 7. Vocal Scoring
+
+Once a microphone is selected, every song with a reference melody is scored live:
+
+- The **remote** shows the running score, letter grade, judgement and how far off you are
+  (`C#4 → D4 ▲ higher`).
+- The **TV page** (`/tv`) draws a scrolling pitch ribbon: blue bars are the song's melody,
+  the amber line is your voice. Keep the line inside the bars.
+- The **score is also drawn over the video by MPV**, so it stays visible when MPV is
+  fullscreen on the TV. Turn this off with *Show score on the TV*.
+- At the end of the song a scorecard appears on both screens with accuracy, max combo and
+  a grade from **S+** down to **E**. Personal bests are stored per song in the library.
+
+Tuning options live in the same tab: **microphone delay** (raise it if scores lag behind
+your singing) and **ignore octave errors** (on by default).
+
+### 8. Managing the Cache (Library tab)
+
+The **Library** tab lists every song already on disk with its size, whether it has
+subtitles and scoring data, play count and high score:
+
+- ⚡ — re-queue a cached song instantly (no download, no AI processing).
+- 🗑 — delete that song and all of its files.
+- **Purge** — remove "unindexed leftovers": files from earlier sessions that no library
+  entry owns. The summary at the top shows total cache size and how much is reclaimable.
+
+The currently playing song is protected from deletion.
+
 ---
 
 ## 📁 Project Directory Structure
@@ -164,6 +250,11 @@ The console will display the server network addresses:
 Karaoke/
 ├── main.py                 # FastAPI application, WebSocket hub & MPV IPC controller
 ├── worker.py               # Background AI pipeline (yt-dlp, Separator, FFmpeg remux)
+├── library.py              # Song cache index, content keys & disk housekeeping
+├── pitch.py                # Reference melody extraction (pYIN) + live YIN detector
+├── scoring.py              # Microphone capture & real-time scoring engine
+├── devices.py              # Audio input/output device discovery (MPV, PulseAudio, ALSA)
+├── config.py               # Persistent app settings (devices, scoring preferences)
 ├── setup.sh                # Automated setup script with GPU / CUDA dependencies
 ├── requirements.txt        # Python dependency manifest
 ├── bin/
@@ -171,16 +262,18 @@ Karaoke/
 ├── static/
 │   ├── css/
 │   │   └── style.css       # Responsive Cyber-Dark KTV design tokens & animations
-│   ├── js/                 # Client scripts
 │   └── qr/                 # Dynamically generated Wi-Fi connection QR codes
 ├── templates/
-│   ├── index.html          # Mobile Remote Web UI (Search, Queue, Live Remote)
-│   └── tv.html             # TV Screen Display (Audio visualizer & QR Splash)
+│   ├── index.html          # Mobile Remote (Search, Queue, Library, Add, Audio)
+│   └── tv.html             # TV Display (visualizer, QR splash & live pitch ribbon)
 └── storage/
     ├── downloads/          # Raw downloaded video & audio streams
     ├── separated/          # Isolated vocal and instrumental stems
     ├── remuxed/            # Dual-track MKV karaoke video files
+    ├── pitch/              # Cached reference melody tracks used for scoring
     ├── models/             # Downloaded ONNX AI vocal separation models
+    ├── library.json        # Song cache index (titles, paths, high scores)
+    ├── settings.json       # Saved audio device & scoring preferences
     └── queue.json          # Persistent song queue state
 ```
 
@@ -193,6 +286,20 @@ By default, the worker uses `UVR_MDXNET_KARA_2.onnx` for high-fidelity vocal iso
 - `UVR_MDXNET_KARA_2.onnx` *(Default - ultra-fast & optimized for karaoke)*
 - `UVR-MDX-NET-Inst_HQ_3.onnx` *(High-fidelity instrumental isolation)*
 - `Kim_Vocal_2.onnx` *(Optimized for complex vocal harmonies)*
+
+### Scoring & Device Settings
+
+Saved to `storage/settings.json` and editable from the **Audio** tab:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `audio_output_device` | `""` (auto) | MPV output device name |
+| `audio_input_device` | `""` (default) | PulseAudio source / ALSA device for the mic |
+| `scoring_enabled` | `true` | Master switch for live vocal scoring |
+| `mic_latency_ms` | `160` | Microphone delay compensation |
+| `mic_gain` | `1.0` | Linear gain applied to captured mic samples |
+| `score_octave_agnostic` | `true` | Ignore octave errors when comparing notes |
+| `score_osd` | `true` | Draw the live score over the video via MPV's OSD |
 
 ### MPV Output Settings
 To change MPV video output display, edit the initialization flags in [main.py](file:///home/teera/Documents/Github/Karaoke/main.py):
@@ -227,7 +334,25 @@ cmd = [
   # Expected output: ['CUDAExecutionProvider', 'CPUExecutionProvider']
   ```
 
-### 3. MPV player doesn't show video or audio
+### 3. Scoring stays at zero / the microphone bar never moves
+
+- Open the **Audio** tab, pick an explicit input device and tap *Start Test* — any ffmpeg
+  capture error is reported directly under the meter.
+- Confirm the device is readable outside the app:
+  ```bash
+  ffmpeg -f pulse -i default -t 3 -f s16le -ac 1 -ar 16000 /tmp/mic.raw
+  ```
+- Songs processed before this feature existed have no reference melody. Look for the
+  `SCORING` chip in the Library tab; if it is missing, delete that entry and re-queue the
+  song so its melody is analysed.
+
+### 4. Scores look too high even when nobody sings
+
+The microphone is hearing the song's own vocals through the speakers. Switch the audio
+mode to **KARAOKE** or **LOWER** while scoring — the remote warns about this in **GUIDE**
+mode.
+
+### 5. MPV player doesn't show video or audio
 - Check if MPV is running: `pgrep -a mpv`
 - Test the IPC socket: `echo '{ "command": ["get_property", "pause"] }' | socat - /tmp/mpv-karaoke.ipc`
 

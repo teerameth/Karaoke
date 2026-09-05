@@ -322,12 +322,212 @@
             max-width: 240px;
             margin-top: 2px;
         }
+
+        /* =========================================================================
+           LIVE PITCH RIBBON & SCORE (Tesla-style note matching)
+           ========================================================================= */
+        .pitch-stage {
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 190px;
+            height: 34vh;
+            max-height: 340px;
+            z-index: 40;
+            opacity: 0;
+            transform: translateY(30px);
+            transition: opacity 0.5s ease, transform 0.5s ease;
+            pointer-events: none;
+        }
+
+        .pitch-stage.active { opacity: 1; transform: translateY(0); }
+
+        #pitch-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .pitch-legend {
+            position: absolute;
+            top: 10px;
+            left: 32px;
+            display: flex;
+            gap: 18px;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            letter-spacing: 0.5px;
+        }
+
+        .legend-dot {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 3px;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+
+        /* Score panel inside the Now-Playing HUD */
+        .hud-score-box {
+            display: none;
+            align-items: center;
+            gap: 16px;
+            padding: 10px 20px;
+            border-radius: 18px;
+            background: linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(0, 242, 254, 0.14));
+            border: 1px solid rgba(139, 92, 246, 0.45);
+        }
+
+        .hud-score-box.active { display: flex; }
+
+        .hud-score-value {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 2rem;
+            font-weight: 800;
+            color: white;
+            line-height: 1;
+            letter-spacing: -1px;
+            text-shadow: 0 0 24px rgba(0, 242, 254, 0.55);
+        }
+
+        .hud-score-caption {
+            font-size: 0.66rem;
+            color: var(--text-muted);
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+        }
+
+        .hud-grade {
+            width: 58px;
+            height: 58px;
+            border-radius: 16px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.7rem;
+            font-weight: 900;
+            background: rgba(255, 255, 255, 0.07);
+            border: 2px solid rgba(255, 255, 255, 0.18);
+        }
+
+        .hud-judgement {
+            font-size: 1.15rem;
+            font-weight: 900;
+            letter-spacing: 2px;
+            min-width: 130px;
+            text-align: center;
+            transition: transform 0.12s ease;
+        }
+
+        .judge-pop { transform: scale(1.22); }
+
+        .j-PERFECT { color: var(--accent-amber); text-shadow: 0 0 22px rgba(255, 183, 3, 0.75); }
+        .j-GREAT { color: var(--accent-emerald); text-shadow: 0 0 18px rgba(0, 245, 160, 0.6); }
+        .j-GOOD { color: var(--accent-cyan); }
+        .j-OK { color: var(--text-secondary); }
+        .j-MISS { color: var(--accent-rose); }
+
+        .combo-badge {
+            font-size: 0.85rem;
+            font-weight: 800;
+            color: var(--accent-amber);
+            letter-spacing: 1px;
+        }
+
+        /* Final scorecard */
+        .result-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 200;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(4, 4, 13, 0.88);
+            backdrop-filter: blur(18px);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.45s ease;
+        }
+
+        .result-overlay.active { opacity: 1; }
+
+        .result-card {
+            text-align: center;
+            padding: 54px 76px;
+            border-radius: 34px;
+            background: rgba(14, 14, 32, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 40px 100px rgba(0, 0, 0, 0.85), 0 0 70px rgba(121, 40, 202, 0.3);
+            transform: scale(0.9);
+            transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        .result-overlay.active .result-card { transform: scale(1); }
+
+        .result-grade-big {
+            font-size: 6.5rem;
+            font-weight: 900;
+            line-height: 1;
+            margin-bottom: 8px;
+        }
+
+        .result-score-big {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 4rem;
+            font-weight: 800;
+            color: var(--accent-cyan);
+            line-height: 1;
+            text-shadow: 0 0 40px rgba(0, 242, 254, 0.5);
+        }
+
+        .result-stats {
+            display: flex;
+            gap: 36px;
+            justify-content: center;
+            margin-top: 30px;
+        }
+
+        .result-stat-value {
+            font-size: 1.7rem;
+            font-weight: 800;
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .result-stat-label {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-top: 2px;
+        }
     </style>
 </head>
 <body>
 
     <!-- Dynamic Wave Canvas -->
     <canvas id="bg-canvas"></canvas>
+
+    <!-- Live pitch matching ribbon -->
+    <div id="pitch-stage" class="pitch-stage">
+        <canvas id="pitch-canvas"></canvas>
+        <div class="pitch-legend">
+            <span><span class="legend-dot" style="background: rgba(0, 242, 254, 0.75);"></span>Song melody</span>
+            <span><span class="legend-dot" style="background: var(--accent-amber);"></span>Your voice</span>
+        </div>
+    </div>
+
+    <!-- Final scorecard -->
+    <div id="result-overlay" class="result-overlay">
+        <div class="result-card">
+            <div id="result-grade" class="result-grade-big">S</div>
+            <div id="result-song" style="font-size: 1.5rem; font-weight: 700; margin-bottom: 4px;"></div>
+            <div id="result-singer" style="font-size: 1rem; color: var(--accent-cyan); margin-bottom: 26px;"></div>
+            <div id="result-score" class="result-score-big">0</div>
+            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 6px;">OUT OF 1,000,000</div>
+            <div id="result-stats" class="result-stats"></div>
+        </div>
+    </div>
 
     <div class="tv-wrapper">
         <div class="ambient-glow-1"></div>
@@ -407,6 +607,15 @@
                     <i class="fa-solid fa-closed-captioning"></i> CC: ON
                 </div>
 
+                <div id="hud-score-box" class="hud-score-box">
+                    <div id="hud-grade" class="hud-grade">-</div>
+                    <div>
+                        <div id="hud-score-value" class="hud-score-value">0</div>
+                        <div class="hud-score-caption">Score <span id="hud-combo" class="combo-badge"></span></div>
+                    </div>
+                    <div id="hud-judgement" class="hud-judgement"></div>
+                </div>
+
                 <div class="hud-up-next-box">
                     <div class="hud-up-next-label">Up Next</div>
                     <div id="hud-up-next-title" class="hud-up-next-title">Queue is empty</div>
@@ -484,9 +693,16 @@
             const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
             ws.onmessage = (event) => {
-                const data = JSON.parse(event.data);
+                let data;
+                try { data = JSON.parse(event.data); } catch (e) { return; }
+
                 if (data.type === 'INITIAL_STATE' || data.type === 'STATE_UPDATE') {
                     updateTVDisplay(data);
+                    syncPlaybackClock(data.player);
+                } else if (data.type === 'SCORE_UPDATE') {
+                    updateScoreHud(data.score);
+                } else if (data.type === 'SCORE_RESULT') {
+                    showFinalScore(data.result);
                 }
             };
 
@@ -505,6 +721,8 @@
                 splashCard.style.pointerEvents = 'none';
 
                 playingHud.classList.add('active');
+
+                loadPitchTrack(data.current_song);
 
                 document.getElementById('hud-title').innerText = data.current_song.title;
                 document.getElementById('hud-artist').innerHTML = `<i class="fa-solid fa-music"></i> ${escapeHtml(data.current_song.artist)}`;
@@ -563,6 +781,7 @@
                 splashCard.style.pointerEvents = 'auto';
 
                 playingHud.classList.remove('active');
+                stopPitchStage();
             }
         }
 
@@ -570,10 +789,287 @@
             return str ? str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") : '';
         }
 
+        // =====================================================================
+        // LIVE PITCH RIBBON
+        // The reference melody scrolls right-to-left past a fixed "now" line while the
+        // singer's detected pitch is drawn as a glowing trail, so matching the song is
+        // a matter of keeping the trail inside the blue bars.
+        // =====================================================================
+        const pitchStage = document.getElementById('pitch-stage');
+        const pitchCanvas = document.getElementById('pitch-canvas');
+        const pctx = pitchCanvas.getContext('2d');
+
+        const WINDOW_BEFORE = 2.2;   // seconds of history shown left of the now-line
+        const WINDOW_AFTER = 5.5;    // seconds of upcoming melody shown to the right
+
+        let pitchTrack = null;          // { notes: [{t, d, m}], midi_min, midi_max }
+        let pitchSongId = null;
+        let singerTrail = [];           // [{t, m, j}]
+        let clock = { pos: 0, wall: 0, playing: false };
+        let lastScore = null;
+        let judgementFlash = 0;
+
+        function syncPlaybackClock(player) {
+            if (!player) return;
+            clock.pos = player.time_pos || 0;
+            clock.wall = performance.now();
+            clock.playing = !player.paused;
+        }
+
+        function playbackNow() {
+            if (!clock.playing) return clock.pos;
+            return clock.pos + (performance.now() - clock.wall) / 1000;
+        }
+
+        async function loadPitchTrack(song) {
+            if (!song || song.id === pitchSongId) return;
+            pitchSongId = song.id;
+            pitchTrack = null;
+            singerTrail = [];
+
+            if (!song.scorable) {
+                stopPitchStage();
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/pitch/${encodeURIComponent(song.id)}`);
+                if (!res.ok) throw new Error('no pitch track');
+                const track = await res.json();
+                if (pitchSongId !== song.id) return;   // song changed while loading
+                pitchTrack = track;
+                pitchStage.classList.add('active');
+                resizePitchCanvas();
+            } catch (err) {
+                pitchTrack = null;
+                stopPitchStage();
+            }
+        }
+
+        function stopPitchStage() {
+            pitchStage.classList.remove('active');
+            document.getElementById('hud-score-box').classList.remove('active');
+            pitchTrack = null;
+            pitchSongId = null;
+            singerTrail = [];
+        }
+
+        function resizePitchCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            const rect = pitchCanvas.getBoundingClientRect();
+            pitchCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+            pitchCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+            pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        function updateScoreHud(score) {
+            if (!score) return;
+            lastScore = score;
+
+            const box = document.getElementById('hud-score-box');
+            if (!score.active) {
+                box.classList.remove('active');
+                return;
+            }
+            box.classList.add('active');
+
+            document.getElementById('hud-score-value').innerText = (score.score || 0).toLocaleString();
+
+            const gradeEl = document.getElementById('hud-grade');
+            gradeEl.innerText = score.grade || '-';
+            gradeEl.className = 'hud-grade j-' + (score.judgement || 'OK');
+
+            const comboEl = document.getElementById('hud-combo');
+            comboEl.innerText = score.combo > 25 ? `· ${score.combo} combo` : '';
+
+            const judgeEl = document.getElementById('hud-judgement');
+            if (judgeEl.innerText !== (score.judgement || '')) {
+                judgeEl.classList.add('judge-pop');
+                setTimeout(() => judgeEl.classList.remove('judge-pop'), 130);
+            }
+            judgeEl.innerText = score.judgement || '';
+            judgeEl.className = 'hud-judgement j-' + (score.judgement || 'OK');
+
+            // Record where the singer actually is, for the trail
+            if (score.sung_midi > 0) {
+                singerTrail.push({ t: playbackNow(), m: score.sung_midi, j: score.judgement });
+            } else {
+                singerTrail.push({ t: playbackNow(), m: 0, j: 'MISS' });
+            }
+            const cutoff = playbackNow() - WINDOW_BEFORE - 1;
+            while (singerTrail.length && singerTrail[0].t < cutoff) singerTrail.shift();
+        }
+
+        function visibleMidiRange(now) {
+            // Follow the melody's local range so the ribbon always fills the screen
+            let lo = 999, hi = -999;
+            if (pitchTrack) {
+                for (const n of pitchTrack.notes) {
+                    if (n.t + n.d < now - WINDOW_BEFORE || n.t > now + WINDOW_AFTER) continue;
+                    lo = Math.min(lo, n.m);
+                    hi = Math.max(hi, n.m);
+                }
+            }
+            if (lo > hi) { lo = pitchTrack ? pitchTrack.midi_min : 55; hi = pitchTrack ? pitchTrack.midi_max : 75; }
+            for (const p of singerTrail) {
+                if (p.m > 0) { lo = Math.min(lo, p.m); hi = Math.max(hi, p.m); }
+            }
+            const span = Math.max(9, hi - lo);
+            const mid = (lo + hi) / 2;
+            return { lo: mid - span / 2 - 2.5, hi: mid + span / 2 + 2.5 };
+        }
+
+        function drawPitchRibbon() {
+            if (!pitchTrack || !pitchStage.classList.contains('active')) return;
+
+            const w = pitchCanvas.clientWidth;
+            const h = pitchCanvas.clientHeight;
+            if (!w || !h) return;
+
+            pctx.clearRect(0, 0, w, h);
+
+            const now = playbackNow();
+            const span = WINDOW_BEFORE + WINDOW_AFTER;
+            const nowX = w * (WINDOW_BEFORE / span);
+            const range = visibleMidiRange(now);
+            const midiToY = (m) => h - ((m - range.lo) / (range.hi - range.lo)) * h;
+            const timeToX = (t) => ((t - (now - WINDOW_BEFORE)) / span) * w;
+
+            // Faint semitone grid
+            pctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+            pctx.lineWidth = 1;
+            for (let m = Math.ceil(range.lo); m <= range.hi; m++) {
+                const y = midiToY(m);
+                pctx.beginPath();
+                pctx.moveTo(0, y);
+                pctx.lineTo(w, y);
+                pctx.stroke();
+            }
+
+            // Reference melody bars
+            const barHeight = Math.max(9, Math.min(22, h / (range.hi - range.lo) * 0.72));
+            for (const n of pitchTrack.notes) {
+                const x0 = timeToX(n.t);
+                const x1 = timeToX(n.t + n.d);
+                if (x1 < -40 || x0 > w + 40) continue;
+
+                const y = midiToY(n.m) - barHeight / 2;
+                const passed = n.t + n.d < now;
+                const active = n.t <= now && now <= n.t + n.d;
+
+                pctx.fillStyle = active
+                    ? 'rgba(255, 255, 255, 0.95)'
+                    : (passed ? 'rgba(0, 242, 254, 0.28)' : 'rgba(0, 242, 254, 0.72)');
+                if (active) {
+                    pctx.shadowColor = 'rgba(0, 242, 254, 0.9)';
+                    pctx.shadowBlur = 22;
+                }
+                roundRect(pctx, x0, y, Math.max(4, x1 - x0), barHeight, barHeight / 2);
+                pctx.fill();
+                pctx.shadowBlur = 0;
+            }
+
+            // Singer trail
+            pctx.lineWidth = 4;
+            pctx.lineJoin = 'round';
+            pctx.lineCap = 'round';
+            let drawing = false;
+            pctx.beginPath();
+            for (const p of singerTrail) {
+                const x = timeToX(p.t);
+                if (p.m <= 0) { drawing = false; continue; }
+                const y = midiToY(p.m);
+                if (!drawing) { pctx.moveTo(x, y); drawing = true; } else { pctx.lineTo(x, y); }
+            }
+            pctx.strokeStyle = 'rgba(255, 183, 3, 0.95)';
+            pctx.shadowColor = 'rgba(255, 183, 3, 0.85)';
+            pctx.shadowBlur = 16;
+            pctx.stroke();
+            pctx.shadowBlur = 0;
+
+            // Current singer position marker
+            const last = singerTrail[singerTrail.length - 1];
+            if (last && last.m > 0) {
+                const y = midiToY(last.m);
+                pctx.beginPath();
+                pctx.arc(nowX, y, 9, 0, Math.PI * 2);
+                pctx.fillStyle = last.j === 'PERFECT' ? '#ffb703'
+                    : last.j === 'GREAT' ? '#00f5a0'
+                    : last.j === 'MISS' ? '#f43f5e' : '#00f2fe';
+                pctx.shadowColor = pctx.fillStyle;
+                pctx.shadowBlur = 26;
+                pctx.fill();
+                pctx.shadowBlur = 0;
+            }
+
+            // "Now" line
+            pctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            pctx.lineWidth = 2;
+            pctx.setLineDash([6, 8]);
+            pctx.beginPath();
+            pctx.moveTo(nowX, 0);
+            pctx.lineTo(nowX, h);
+            pctx.stroke();
+            pctx.setLineDash([]);
+        }
+
+        function roundRect(ctx, x, y, w, h, r) {
+            const radius = Math.min(r, w / 2, h / 2);
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.arcTo(x + w, y, x + w, y + h, radius);
+            ctx.arcTo(x + w, y + h, x, y + h, radius);
+            ctx.arcTo(x, y + h, x, y, radius);
+            ctx.arcTo(x, y, x + w, y, radius);
+            ctx.closePath();
+        }
+
+        function showFinalScore(result) {
+            if (!result) return;
+            stopPitchStage();
+
+            const overlay = document.getElementById('result-overlay');
+            const gradeEl = document.getElementById('result-grade');
+            gradeEl.innerText = result.grade;
+            gradeEl.className = 'result-grade-big j-' +
+                (['S+', 'S'].includes(result.grade) ? 'PERFECT'
+                    : result.grade === 'A' ? 'GREAT'
+                    : result.grade === 'B' ? 'GOOD' : 'OK');
+
+            document.getElementById('result-song').innerText = result.title;
+            document.getElementById('result-singer').innerText =
+                (result.is_high_score ? '🏆 NEW HIGH SCORE — ' : '') + result.singer;
+            document.getElementById('result-score').innerText = (result.score || 0).toLocaleString();
+
+            const counts = result.counts || {};
+            document.getElementById('result-stats').innerHTML = [
+                ['Accuracy', `${result.accuracy}%`],
+                ['Max Combo', result.max_combo],
+                ['Perfect', counts.PERFECT || 0],
+                ['Missed', counts.MISS || 0],
+            ].map(([label, value]) => `
+                <div>
+                    <div class="result-stat-value">${value}</div>
+                    <div class="result-stat-label">${label}</div>
+                </div>`).join('');
+
+            overlay.classList.add('active');
+            setTimeout(() => overlay.classList.remove('active'), 9000);
+        }
+
+        function animatePitch() {
+            drawPitchRibbon();
+            requestAnimationFrame(animatePitch);
+        }
+
+        window.addEventListener('resize', resizePitchCanvas);
+
         window.onload = () => {
             resizeCanvas();
             initParticles();
             animateCanvas();
+            resizePitchCanvas();
+            animatePitch();
             initTVWebSocket();
         };
     </script>

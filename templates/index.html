@@ -9,6 +9,9 @@
 </head>
 <body>
 
+    <!-- Toast notifications -->
+    <div id="toast-stack" class="toast-stack"></div>
+
     <!-- App Top Bar -->
     <header class="app-header">
         <a href="/" class="brand-logo">
@@ -46,7 +49,7 @@
 
     <!-- Main App Container -->
     <main class="container">
-        
+
         <!-- Navigation Segmented Tabs -->
         <nav class="nav-tabs">
             <button class="nav-tab-btn active" id="tab-btn-search" onclick="switchTab('search')">
@@ -58,9 +61,17 @@
                 <span>Queue</span>
                 <span class="tab-badge" id="badge-queue-count">0</span>
             </button>
+            <button class="nav-tab-btn" id="tab-btn-library" onclick="switchTab('library')">
+                <i class="fa-solid fa-compact-disc"></i>
+                <span>Library</span>
+            </button>
             <button class="nav-tab-btn" id="tab-btn-upload" onclick="switchTab('upload')">
                 <i class="fa-solid fa-cloud-arrow-up"></i>
-                <span>Add / File</span>
+                <span>Add</span>
+            </button>
+            <button class="nav-tab-btn" id="tab-btn-settings" onclick="switchTab('settings')">
+                <i class="fa-solid fa-sliders"></i>
+                <span>Audio</span>
             </button>
         </nav>
 
@@ -68,11 +79,11 @@
         <section id="tab-search" class="tab-view">
             <div class="search-wrapper">
                 <i class="fa-solid fa-search search-icon-left"></i>
-                <input 
-                    type="text" 
-                    id="search-input" 
-                    class="search-input" 
-                    placeholder="Search song title, artist, karaoke..." 
+                <input
+                    type="text"
+                    id="search-input"
+                    class="search-input"
+                    placeholder="Search song title, artist, karaoke..."
                     autocomplete="off"
                     oninput="handleSearchInput(this.value)"
                     onkeypress="handleSearchKeyPress(event)"
@@ -94,8 +105,8 @@
 
             <!-- Search Results Container -->
             <div id="search-results" class="cards-list">
-                <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
-                    <i class="fa-solid fa-music" style="font-size: 2rem; margin-bottom: 12px; opacity: 0.5;"></i>
+                <div class="glass-panel empty-state">
+                    <i class="fa-solid fa-music"></i>
                     <p>Type a song or artist above to search YouTube</p>
                 </div>
             </div>
@@ -115,6 +126,42 @@
             </div>
         </section>
 
+        <!-- ================= LIBRARY / CACHE TAB ================= -->
+        <section id="tab-library" class="tab-view" style="display: none;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                <h3 style="font-size: 1.1rem; font-weight: 700; display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-compact-disc" style="color: var(--accent-violet);"></i> Cached Songs
+                </h3>
+                <button class="icon-btn" onclick="loadLibrary()" title="Refresh">
+                    <i class="fa-solid fa-rotate"></i>
+                </button>
+            </div>
+
+            <div class="cache-summary">
+                <div class="cache-stat">
+                    <div class="cache-stat-value" id="cache-song-count">0</div>
+                    <div class="cache-stat-label">Songs</div>
+                </div>
+                <div class="cache-stat">
+                    <div class="cache-stat-value" id="cache-size">0 MB</div>
+                    <div class="cache-stat-label">Cache Size</div>
+                </div>
+                <div class="cache-stat">
+                    <div class="cache-stat-value" id="cache-reclaim">0 MB</div>
+                    <div class="cache-stat-label">Reclaimable</div>
+                </div>
+            </div>
+
+            <div class="search-wrapper" style="margin-bottom: 12px;">
+                <i class="fa-solid fa-filter search-icon-left"></i>
+                <input type="text" id="library-filter" class="search-input" placeholder="Filter cached songs..."
+                       autocomplete="off" oninput="renderLibrary()">
+            </div>
+
+            <div id="library-list" class="cards-list"></div>
+            <div id="orphan-container"></div>
+        </section>
+
         <!-- ================= UPLOAD / DIRECT LINK TAB ================= -->
         <section id="tab-upload" class="tab-view" style="display: none;">
             <div class="glass-panel" style="padding: 20px; margin-bottom: 18px;">
@@ -123,7 +170,7 @@
                 </h4>
                 <div style="display: flex; flex-direction: column; gap: 10px;">
                     <input type="text" id="direct-url-input" class="search-input" placeholder="https://www.youtube.com/watch?v=..." style="padding-left: 18px;">
-                    <button class="btn-add-queue" style="width: 100%; justify-content: center; padding: 12px;" onclick="submitDirectUrl()">
+                    <button id="btn-direct-url" class="btn-add-queue" style="width: 100%; justify-content: center; padding: 12px;" onclick="submitDirectUrl()">
                         <i class="fa-solid fa-plus-circle"></i> Add to Queue
                     </button>
                 </div>
@@ -149,11 +196,109 @@
             </div>
         </section>
 
+        <!-- ================= AUDIO SETTINGS TAB ================= -->
+        <section id="tab-settings" class="tab-view" style="display: none;">
+
+            <div class="glass-panel" style="padding: 20px; margin-bottom: 16px;">
+                <div class="setting-block" style="margin-bottom: 0;">
+                    <div class="setting-label">
+                        <i class="fa-solid fa-volume-high" style="color: var(--accent-cyan);"></i> Speaker / Output Device
+                    </div>
+                    <select id="output-device-select" class="device-select" onchange="saveOutputDevice(this.value)">
+                        <option value="">Loading devices...</option>
+                    </select>
+                    <div class="setting-hint">
+                        Where the karaoke track plays. Choose your TV over HDMI or a connected sound system.
+                        Switching takes effect immediately, even mid-song.
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-panel" style="padding: 20px; margin-bottom: 16px;">
+                <div class="setting-block">
+                    <div class="setting-label">
+                        <i class="fa-solid fa-microphone" style="color: var(--accent-magenta);"></i> Microphone / Input Device
+                    </div>
+                    <select id="input-device-select" class="device-select" onchange="saveInputDevice(this.value)">
+                        <option value="">Loading devices...</option>
+                    </select>
+                    <div class="setting-hint">
+                        The microphone used to listen to the singer and score their pitch in real time.
+                    </div>
+                </div>
+
+                <div class="setting-block">
+                    <div class="setting-label" style="justify-content: space-between;">
+                        <span><i class="fa-solid fa-wave-square" style="color: var(--accent-emerald);"></i> Input Level</span>
+                        <button id="btn-mic-monitor" class="filter-tag" onclick="toggleMicMonitor()">Start Test</button>
+                    </div>
+                    <div class="mic-meter">
+                        <div id="mic-meter-fill" class="mic-meter-fill"></div>
+                    </div>
+                    <div class="setting-hint" id="mic-status-hint">Tap "Start Test" and sing — the bar should move.</div>
+                </div>
+            </div>
+
+            <div class="glass-panel" style="padding: 20px;">
+                <div class="setting-label">
+                    <i class="fa-solid fa-star" style="color: var(--accent-amber);"></i> Vocal Scoring
+                </div>
+
+                <div class="toggle-row">
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 600;">Live pitch scoring</div>
+                        <div class="setting-hint" style="margin-top: 2px;">Score the singer against the original vocal melody, out of 1,000,000.</div>
+                    </div>
+                    <div id="switch-scoring" class="switch on" onclick="toggleSetting('scoring_enabled', this)"></div>
+                </div>
+
+                <div class="toggle-row" style="border-top: 1px solid var(--border-subtle);">
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 600;">Show score on the TV</div>
+                        <div class="setting-hint" style="margin-top: 2px;">Overlay the running score on top of the video while it plays.</div>
+                    </div>
+                    <div id="switch-osd" class="switch on" onclick="toggleSetting('score_osd', this)"></div>
+                </div>
+
+                <div class="toggle-row" style="border-top: 1px solid var(--border-subtle);">
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 600;">Ignore octave errors</div>
+                        <div class="setting-hint" style="margin-top: 2px;">Let a low voice sing a high part (and vice versa) without penalty.</div>
+                    </div>
+                    <div id="switch-octave" class="switch on" onclick="toggleSetting('score_octave_agnostic', this)"></div>
+                </div>
+
+                <div class="setting-block" style="margin-top: 14px; margin-bottom: 0;">
+                    <div class="setting-label" style="justify-content: space-between;">
+                        <span>Microphone delay</span>
+                        <span id="latency-value" class="vocal-badge">160 ms</span>
+                    </div>
+                    <input type="range" id="latency-slider" class="vocal-custom-slider" min="0" max="500" step="10" value="160"
+                           oninput="document.getElementById('latency-value').innerText = this.value + ' ms'"
+                           onchange="saveSetting('mic_latency_ms', parseInt(this.value))">
+                    <div class="setting-hint">
+                        Compensates for audio delay between your speakers and the microphone. Raise it if scores
+                        feel like they lag behind your singing.
+                    </div>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <!-- ================= MASTER BOTTOM REMOTE CONTROL DECK ================= -->
     <div class="master-deck">
         <div class="deck-container">
+
+            <!-- Live Vocal Score Strip -->
+            <div id="score-strip" class="score-strip">
+                <div id="score-grade" class="score-grade grade-E">-</div>
+                <div>
+                    <div id="score-value" class="score-value">0</div>
+                    <div id="score-notes" class="pitch-hint">--</div>
+                </div>
+                <div id="score-judgement" class="score-judgement"></div>
+            </div>
 
             <!-- Now Playing Header -->
             <div class="deck-now-playing">
@@ -175,15 +320,13 @@
             <!-- Interactive Scrub Timeline -->
             <div class="scrub-container">
                 <span id="time-current" class="time-label">00:00</span>
-                <input 
-                    type="range" 
-                    id="playback-scrubber" 
-                    class="scrub-slider" 
-                    min="0" 
-                    max="100" 
-                    value="0" 
-                    oninput="handleScrubInput(this.value)"
-                    onchange="handleScrubCommit(this.value)"
+                <input
+                    type="range"
+                    id="playback-scrubber"
+                    class="scrub-slider"
+                    min="0"
+                    max="100"
+                    value="0"
                 >
                 <span id="time-total" class="time-label">00:00</span>
             </div>
@@ -225,20 +368,14 @@
                         <button class="vocal-preset-chip" onclick="setVocalPreset(75)">75%</button>
                     </div>
                 </div>
-                <input 
-                    type="range" 
-                    id="vocal-custom-slider" 
-                    class="vocal-custom-slider" 
-                    min="5" 
-                    max="95" 
-                    step="5" 
-                    value="50" 
-                    onmousedown="isDraggingVocalSlider = true"
-                    ontouchstart="isDraggingVocalSlider = true"
-                    onmouseup="isDraggingVocalSlider = false"
-                    ontouchend="isDraggingVocalSlider = false"
-                    oninput="handleVocalLevelInput(this.value)"
-                    onchange="handleVocalLevelCommit(this.value)"
+                <input
+                    type="range"
+                    id="vocal-custom-slider"
+                    class="vocal-custom-slider"
+                    min="5"
+                    max="95"
+                    step="5"
+                    value="50"
                 >
             </div>
 
@@ -258,14 +395,13 @@
 
                 <div class="deck-volume-group">
                     <i class="fa-solid fa-volume-high" style="font-size: 0.85rem; color: var(--text-secondary);"></i>
-                    <input 
-                        type="range" 
-                        id="volume-slider" 
-                        class="volume-slider" 
-                        min="0" 
-                        max="100" 
-                        value="100" 
-                        oninput="handleVolumeChange(this.value)"
+                    <input
+                        type="range"
+                        id="volume-slider"
+                        class="volume-slider"
+                        min="0"
+                        max="100"
+                        value="100"
                     >
                 </div>
             </div>
@@ -288,345 +424,459 @@
         </div>
     </div>
 
+    <!-- Final Scorecard Modal -->
+    <div id="score-modal" class="modal-overlay" onclick="closeScoreModal(event)">
+        <div class="modal-box" onclick="event.stopPropagation()" style="text-align: center;">
+            <div id="result-grade" class="score-grade" style="width: 84px; height: 84px; font-size: 2.4rem; margin: 0 auto 14px;">-</div>
+            <h3 id="result-title" style="font-size: 1.05rem; font-weight: 800; margin-bottom: 2px;">Song</h3>
+            <p id="result-singer" style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 14px;">Singer</p>
+            <div id="result-score" style="font-family: 'JetBrains Mono', monospace; font-size: 2.1rem; font-weight: 800; color: var(--accent-cyan); line-height: 1;">0</div>
+            <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 16px;">out of 1,000,000</div>
+            <div id="result-breakdown" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 18px;"></div>
+            <button class="btn-add-queue" style="width: 100%; justify-content: center; padding: 10px;" onclick="closeScoreModal()">
+                Close
+            </button>
+        </div>
+    </div>
+
     <!-- Scripts -->
     <script>
+        // ---------------------------------------------------------------
+        // State
+        // ---------------------------------------------------------------
         let ws = null;
         let currentState = null;
         let searchTimeout = null;
-        let isScrubbing = false;
-        let vocalGuideOn = true;
+        let searchResults = [];
+        let libraryData = { entries: [], stats: {}, orphans: [] };
+        let libraryLoaded = false;
+        let deviceData = null;
+        let settings = {};
         let subtitlesOn = true;
+        let currentAudioMode = "guide";
+        let currentVocalLevel = 50;
+        let lastQueueSignature = "";
+        let micMonitorOn = false;
 
-        // Initialize Singer Name from localStorage
+        // Guards so live server updates never fight a finger on a slider
+        const drag = { scrub: false, volume: false, vocal: false };
+        const lockUntil = { scrub: 0, volume: 0, vocal: 0 };
+
+        function isLocked(name) {
+            return drag[name] || Date.now() < lockUntil[name];
+        }
+
+        function lockControl(name, ms = 1400) {
+            lockUntil[name] = Date.now() + ms;
+        }
+
+        // ---------------------------------------------------------------
+        // Toasts
+        // ---------------------------------------------------------------
+        const TOAST_ICONS = { success: 'fa-circle-check', error: 'fa-triangle-exclamation', info: 'fa-circle-info' };
+
+        function toast(message, kind = 'info', ms = 2600) {
+            const stack = document.getElementById('toast-stack');
+            const el = document.createElement('div');
+            el.className = `toast toast-${kind}`;
+            el.innerHTML = `<i class="fa-solid ${TOAST_ICONS[kind] || TOAST_ICONS.info}"></i><span>${escapeHtml(message)}</span>`;
+            stack.appendChild(el);
+            setTimeout(() => {
+                el.classList.add('leaving');
+                setTimeout(() => el.remove(), 260);
+            }, ms);
+        }
+
+        // ---------------------------------------------------------------
+        // Singer identity
+        // ---------------------------------------------------------------
         function initSingerName() {
             const saved = localStorage.getItem('karaoke_singer_name');
             const nameInput = document.getElementById('singer-name');
             if (saved) {
                 nameInput.value = saved;
             } else {
-                const randomId = Math.floor(1000 + Math.random() * 9000);
-                const defaultName = `Singer #${randomId}`;
+                const defaultName = `Singer #${Math.floor(1000 + Math.random() * 9000)}`;
                 nameInput.value = defaultName;
                 localStorage.setItem('karaoke_singer_name', defaultName);
             }
         }
 
         function saveSingerName(val) {
-            const trimmed = val.trim() || 'Guest';
-            localStorage.setItem('karaoke_singer_name', trimmed);
+            localStorage.setItem('karaoke_singer_name', val.trim() || 'Guest');
         }
 
         function getSingerName() {
             return localStorage.getItem('karaoke_singer_name') || 'Guest Singer';
         }
 
-        // WebSocket Connection
+        // ---------------------------------------------------------------
+        // WebSocket
+        // ---------------------------------------------------------------
         function initWebSocket() {
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const wsUrl = `${protocol}//${window.location.host}/ws`;
-            
-            ws = new WebSocket(wsUrl);
+            ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
-            ws.onopen = () => {
-                const connPill = document.getElementById('conn-status');
-                const connText = document.getElementById('conn-text');
-                connText.innerText = "Online";
-                connPill.querySelector('.status-dot').style.background = "var(--accent-emerald)";
-            };
+            ws.onopen = () => setConnectionStatus('Online', 'var(--accent-emerald)');
 
             ws.onmessage = (event) => {
-                const data = JSON.parse(event.data);
+                let data;
+                try { data = JSON.parse(event.data); } catch (e) { return; }
+
                 if (data.type === 'INITIAL_STATE' || data.type === 'STATE_UPDATE') {
                     renderState(data);
+                    if (data.score) renderScore(data.score);
+                } else if (data.type === 'SCORE_UPDATE') {
+                    renderScore(data.score);
+                } else if (data.type === 'SCORE_RESULT') {
+                    showScoreResult(data.result);
                 }
             };
 
             ws.onclose = () => {
-                const connText = document.getElementById('conn-text');
-                connText.innerText = "Reconnecting...";
+                setConnectionStatus('Reconnecting...', 'var(--accent-rose)');
                 setTimeout(initWebSocket, 2000);
             };
+
+            ws.onerror = () => setConnectionStatus('Offline', 'var(--accent-rose)');
         }
 
-        // Render Combined State
+        function setConnectionStatus(text, color) {
+            document.getElementById('conn-text').innerText = text;
+            const dot = document.getElementById('conn-status').querySelector('.status-dot');
+            if (dot) dot.style.background = color;
+        }
+
+        function send(payload) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(payload));
+                return true;
+            }
+            fetch('/api/player/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            }).catch(() => toast('Command failed — connection lost', 'error'));
+            return false;
+        }
+
+        // ---------------------------------------------------------------
+        // Queue rendering (only redrawn when something actually changed)
+        // ---------------------------------------------------------------
+        function queueSignature(queue) {
+            return (queue || []).map(s =>
+                `${s.id}:${s.status}:${s.progress}:${s.from_cache ? 1 : 0}`
+            ).join('|');
+        }
+
+        function renderQueue(queue) {
+            const list = document.getElementById('queue-items-list');
+
+            if (!queue || queue.length === 0) {
+                list.innerHTML = `
+                    <div class="glass-panel empty-state">
+                        <i class="fa-solid fa-list-check"></i>
+                        <p>The queue is empty! Search YouTube to add your favorite songs.</p>
+                    </div>`;
+                return;
+            }
+
+            list.innerHTML = queue.map((song, idx) => {
+                const isProcessing = ['PENDING', 'DOWNLOADING', 'SEPARATING', 'REMUXING'].includes(song.status);
+                const isReady = song.status === 'READY';
+                const isPlaying = song.status === 'PLAYING';
+                const isFailed = song.status === 'FAILED';
+
+                return `
+                    <div class="queue-card ${isReady ? 'is-ready' : ''} ${isProcessing ? 'is-processing' : ''} ${isFailed ? 'is-failed' : ''}">
+                        <div class="queue-top-row">
+                            <span class="queue-index">#${idx + 1}</span>
+                            <span class="queue-title">${escapeHtml(song.title)}</span>
+                            <span class="badge-status badge-${song.status}">${song.status}</span>
+                            <div class="queue-actions">
+                                ${isReady ? `<button class="action-btn-sm action-btn-play" title="Play Now" data-action="play" data-id="${song.id}"><i class="fa-solid fa-play"></i></button>` : ''}
+                                ${isFailed ? `<button class="action-btn-sm action-btn-bump" title="Retry" data-action="retry" data-id="${song.id}"><i class="fa-solid fa-rotate-right"></i></button>` : ''}
+                                ${idx > 0 && !isPlaying && !isFailed ? `<button class="action-btn-sm action-btn-bump" title="Sing Next" data-action="bump" data-id="${song.id}"><i class="fa-solid fa-arrow-up"></i></button>` : ''}
+                                <button class="action-btn-sm action-btn-delete" title="Remove" data-action="remove" data-id="${song.id}"><i class="fa-solid fa-trash-can"></i></button>
+                            </div>
+                        </div>
+                        <div class="song-meta" style="margin-top: 4px;">
+                            <span><i class="fa-solid fa-microphone"></i> ${escapeHtml(song.requested_by)}</span>
+                            <span>•</span>
+                            <span><i class="fa-solid fa-clock"></i> ${escapeHtml(song.duration)}</span>
+                            ${song.from_cache ? '<span>•</span><span style="color: var(--accent-emerald);"><i class="fa-solid fa-bolt"></i> cached</span>' : ''}
+                            ${song.scorable ? '<span>•</span><span style="color: var(--accent-violet);"><i class="fa-solid fa-star"></i> scored</span>' : ''}
+                        </div>
+                        ${isProcessing ? `
+                            <div style="font-size: 0.75rem; color: var(--accent-cyan); margin-top: 8px; font-weight: 600;">
+                                <i class="fa-solid fa-bolt fa-spin"></i> ${escapeHtml(song.status_text)} (${song.progress}%)
+                            </div>
+                            <div class="progress-track"><div class="progress-fill" style="width: ${song.progress}%;"></div></div>
+                        ` : ''}
+                        ${isFailed ? `
+                            <div style="font-size: 0.75rem; color: var(--accent-rose); margin-top: 8px; font-weight: 600;">
+                                <i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(song.status_text)}
+                            </div>
+                        ` : ''}
+                    </div>`;
+            }).join('');
+        }
+
         function renderState(data) {
             currentState = data;
 
-            // 1. Queue rendering
-            const queueList = document.getElementById('queue-items-list');
-            const queueBadge = document.getElementById('badge-queue-count');
-            const queueHeader = document.getElementById('queue-header-count');
-            const queueCount = data.queue ? data.queue.length : 0;
-            
-            queueBadge.innerText = queueCount;
-            queueHeader.innerText = `${queueCount} song${queueCount === 1 ? '' : 's'} in line`;
+            const queue = data.queue || [];
+            const count = queue.length;
+            document.getElementById('badge-queue-count').innerText = count;
+            document.getElementById('queue-header-count').innerText =
+                `${count} song${count === 1 ? '' : 's'} in line`;
 
-            if (!data.queue || data.queue.length === 0) {
-                queueList.innerHTML = `
-                    <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
-                        <i class="fa-solid fa-list-check" style="font-size: 2rem; margin-bottom: 12px; opacity: 0.5;"></i>
-                        <p>The queue is empty! Search YouTube to add your favorite songs.</p>
-                    </div>
-                `;
-            } else {
-                queueList.innerHTML = data.queue.map((song, idx) => {
-                    const isProcessing = ['PENDING', 'DOWNLOADING', 'SEPARATING', 'REMUXING'].includes(song.status);
-                    const isReady = song.status === 'READY';
-                    const isPlaying = song.status === 'PLAYING';
-                    const isFailed = song.status === 'FAILED';
-
-                    return `
-                        <div class="queue-card ${isReady ? 'is-ready' : ''} ${isProcessing ? 'is-processing' : ''} ${isFailed ? 'is-failed' : ''}">
-                            <div class="queue-top-row">
-                                <span class="queue-index">#${idx + 1}</span>
-                                <span class="queue-title">${escapeHtml(song.title)}</span>
-                                <span class="badge-status badge-${song.status}">${song.status}</span>
-                                <div class="queue-actions">
-                                    ${isReady ? `
-                                        <button class="action-btn-sm action-btn-play" title="Play Now" onclick="playSong('${song.id}')">
-                                            <i class="fa-solid fa-play"></i>
-                                        </button>
-                                    ` : ''}
-                                    ${isFailed ? `
-                                        <button class="action-btn-sm action-btn-bump" title="Retry" onclick="retrySong('${song.id}')">
-                                            <i class="fa-solid fa-rotate-right"></i>
-                                        </button>
-                                    ` : ''}
-                                    ${idx > 0 && !isPlaying && !isFailed ? `
-                                        <button class="action-btn-sm action-btn-bump" title="Sing Next" onclick="bumpSong('${song.id}')">
-                                            <i class="fa-solid fa-arrow-up"></i>
-                                        </button>
-                                    ` : ''}
-                                    <button class="action-btn-sm action-btn-delete" title="Remove" onclick="deleteSong('${song.id}')">
-                                        <i class="fa-solid fa-trash-can"></i>
-                                    </button>
-                                </div>
-                            </div>
-                            <div class="song-meta" style="margin-top: 4px;">
-                                <span><i class="fa-solid fa-microphone"></i> ${escapeHtml(song.requested_by)}</span>
-                                <span>•</span>
-                                <span><i class="fa-solid fa-clock"></i> ${song.duration}</span>
-                            </div>
-                            ${isProcessing ? `
-                                <div style="font-size: 0.75rem; color: var(--accent-cyan); margin-top: 8px; font-weight: 600;">
-                                    <i class="fa-solid fa-bolt fa-spin"></i> ${escapeHtml(song.status_text)} (${song.progress}%)
-                                </div>
-                                <div class="progress-track">
-                                    <div class="progress-fill" style="width: ${song.progress}%;"></div>
-                                </div>
-                            ` : ''}
-                            ${isFailed ? `
-                                <div style="font-size: 0.75rem; color: var(--accent-rose); margin-top: 8px; font-weight: 600;">
-                                    <i class="fa-solid fa-triangle-exclamation"></i> ${escapeHtml(song.status_text)}
-                                </div>
-                            ` : ''}
-                        </div>
-                    `;
-                }).join('');
+            // Redraw the list only when it changed, so taps and scrolling are not
+            // interrupted by the once-a-second telemetry broadcast.
+            const signature = queueSignature(queue);
+            if (signature !== lastQueueSignature) {
+                lastQueueSignature = signature;
+                renderQueue(queue);
             }
 
-            // 2. Now Playing Deck rendering
+            renderDeck(data);
+            renderPlayer(data.player);
+        }
+
+        function renderDeck(data) {
             const deckTitle = document.getElementById('deck-title');
             const deckSubtitle = document.getElementById('deck-subtitle');
             const deckThumb = document.getElementById('deck-thumb');
             const deckVis = document.getElementById('deck-visualizer');
-            const playBtn = document.getElementById('btn-play-pause');
 
             if (data.current_song) {
                 deckTitle.innerText = data.current_song.title;
                 deckSubtitle.innerHTML = `<i class="fa-solid fa-user-astronaut"></i> Requested by ${escapeHtml(data.current_song.requested_by)}`;
-                if (data.current_song.thumbnail) {
-                    deckThumb.style.backgroundImage = `url('${data.current_song.thumbnail}')`;
-                } else {
-                    deckThumb.style.backgroundImage = 'none';
-                }
+                deckThumb.style.backgroundImage = data.current_song.thumbnail
+                    ? `url('${encodeURI(data.current_song.thumbnail)}')` : 'none';
                 deckVis.style.display = (data.player && !data.player.paused) ? 'flex' : 'none';
             } else {
-                const hasReady = data.queue && data.queue.some(s => s.status === 'READY');
-                if (hasReady) {
-                    deckTitle.innerText = "Songs Ready in Queue!";
-                    deckSubtitle.innerHTML = `<span style="color: var(--accent-emerald); font-weight: 700;">▶ Tap Play to start singing</span>`;
-                } else {
-                    deckTitle.innerText = "No Track Playing";
-                    deckSubtitle.innerText = "Queue a song to start";
-                }
+                const hasReady = (data.queue || []).some(s => s.status === 'READY');
+                deckTitle.innerText = hasReady ? 'Songs Ready in Queue!' : 'No Track Playing';
+                deckSubtitle.innerHTML = hasReady
+                    ? '<span style="color: var(--accent-emerald); font-weight: 700;">▶ Tap Play to start singing</span>'
+                    : 'Queue a song to start';
                 deckThumb.style.backgroundImage = 'none';
                 deckVis.style.display = 'none';
             }
+        }
 
-            // 3. Player status & Scrub bar
-            if (data.player) {
-                playBtn.innerHTML = data.player.paused ? 
-                    `<i class="fa-solid fa-play"></i>` : 
-                    `<i class="fa-solid fa-pause"></i>`;
+        function renderPlayer(player) {
+            if (!player) return;
 
-                const audioMode = data.player.audio_mode || (data.player.vocal_guide_on ? "guide" : "instrumental");
-                const vocalLevel = data.player.vocal_level !== undefined ? data.player.vocal_level : 50;
-                updateAudioModeUI(audioMode, vocalLevel);
+            document.getElementById('btn-play-pause').innerHTML = player.paused
+                ? '<i class="fa-solid fa-play"></i>'
+                : '<i class="fa-solid fa-pause"></i>';
 
-                if (data.player.sub_visibility !== undefined) {
-                    subtitlesOn = data.player.sub_visibility;
-                    updateSubtitlesUI(subtitlesOn);
-                }
+            const audioMode = player.audio_mode || (player.vocal_guide_on ? 'guide' : 'instrumental');
+            const vocalLevel = player.vocal_level !== undefined ? player.vocal_level : 50;
+            updateAudioModeUI(audioMode, vocalLevel);
 
-                if (!isScrubbing && data.player.duration > 0) {
-                    const scrubber = document.getElementById('playback-scrubber');
-                    scrubber.max = Math.floor(data.player.duration);
-                    scrubber.value = Math.floor(data.player.time_pos);
+            if (player.sub_visibility !== undefined) {
+                subtitlesOn = player.sub_visibility;
+                updateSubtitlesUI(subtitlesOn);
+            }
 
-                    document.getElementById('time-current').innerText = formatSeconds(data.player.time_pos);
-                    document.getElementById('time-total').innerText = formatSeconds(data.player.duration);
-                }
+            if (!isLocked('scrub') && player.duration > 0) {
+                const scrubber = document.getElementById('playback-scrubber');
+                scrubber.max = Math.floor(player.duration);
+                scrubber.value = Math.floor(player.time_pos);
+                document.getElementById('time-current').innerText = formatSeconds(player.time_pos);
+                document.getElementById('time-total').innerText = formatSeconds(player.duration);
+            }
 
-                document.getElementById('volume-slider').value = data.player.volume;
+            if (!isLocked('volume') && player.volume !== undefined) {
+                document.getElementById('volume-slider').value = player.volume;
             }
         }
 
-        let currentAudioMode = "guide";
-        let currentVocalLevel = 50;
-        let isDraggingVocalSlider = false;
+        // ---------------------------------------------------------------
+        // Live score
+        // ---------------------------------------------------------------
+        function gradeClass(grade) {
+            return 'grade-' + (grade === 'S+' ? 'Sp' : (grade || 'E'));
+        }
 
-        // 3-Way Audio Mode UI Update
+        function renderScore(score) {
+            const strip = document.getElementById('score-strip');
+            if (!score || !score.active) {
+                strip.classList.remove('active');
+                return;
+            }
+
+            strip.classList.add('active');
+            document.getElementById('score-value').innerText = (score.score || 0).toLocaleString();
+
+            const gradeEl = document.getElementById('score-grade');
+            gradeEl.className = `score-grade ${gradeClass(score.grade)}`;
+            gradeEl.innerText = score.grade || '-';
+
+            const judgeEl = document.getElementById('score-judgement');
+            judgeEl.className = `score-judgement judge-${score.judgement || 'OK'}`;
+            judgeEl.innerText = score.judgement || '';
+
+            let hint = `${score.accuracy || 0}% accurate`;
+            if (score.sung_note && score.sung_note !== '--' && score.ref_note && score.ref_note !== '--') {
+                const cents = Math.round(score.cents || 0);
+                const arrow = Math.abs(cents) <= 35 ? '=' : (cents > 0 ? '▼ lower' : '▲ higher');
+                hint = `${score.sung_note} → ${score.ref_note}  ${arrow}`;
+            }
+            const notesEl = document.getElementById('score-notes');
+            if (currentAudioMode === 'guide') {
+                // The microphone also hears the speakers, so the original vocals would be
+                // scored instead of the singer.
+                notesEl.innerHTML = '<span style="color: var(--accent-amber);">Guide vocals playing — switch to KARAOKE for a fair score</span>';
+            } else {
+                notesEl.innerText = hint;
+            }
+
+            if (micMonitorOn || score.capturing) {
+                document.getElementById('mic-meter-fill').style.width = `${Math.round((score.mic_level || 0) * 100)}%`;
+            }
+        }
+
+        function showScoreResult(result) {
+            if (!result) return;
+
+            document.getElementById('score-strip').classList.remove('active');
+
+            const gradeEl = document.getElementById('result-grade');
+            gradeEl.className = `score-grade ${gradeClass(result.grade)}`;
+            gradeEl.innerText = result.grade;
+
+            document.getElementById('result-title').innerText = result.title;
+            document.getElementById('result-singer').innerText =
+                (result.is_high_score ? '🏆 New high score — ' : '') + result.singer;
+            document.getElementById('result-score').innerText = (result.score || 0).toLocaleString();
+
+            const counts = result.counts || {};
+            document.getElementById('result-breakdown').innerHTML = [
+                ['Accuracy', `${result.accuracy}%`],
+                ['Max Combo', result.max_combo],
+                ['Sung', `${result.coverage}%`],
+                ['Perfect', counts.PERFECT || 0],
+                ['Great', counts.GREAT || 0],
+                ['Missed', counts.MISS || 0],
+            ].map(([label, value]) => `
+                <div class="cache-stat">
+                    <div class="cache-stat-value" style="font-size: 1rem;">${value}</div>
+                    <div class="cache-stat-label">${label}</div>
+                </div>`).join('');
+
+            document.getElementById('score-modal').classList.add('active');
+            if (result.is_high_score) toast(`New high score for ${result.title}!`, 'success', 4000);
+        }
+
+        function closeScoreModal(e) {
+            document.getElementById('score-modal').classList.remove('active');
+        }
+
+        // ---------------------------------------------------------------
+        // Audio mode switches
+        // ---------------------------------------------------------------
         function updateAudioModeUI(mode, level) {
-            currentAudioMode = mode || "guide";
-            if (level !== undefined && level !== null) currentVocalLevel = parseInt(level);
+            currentAudioMode = mode || 'guide';
+            if (level !== undefined && level !== null && !isLocked('vocal')) {
+                currentVocalLevel = parseInt(level);
+            }
 
-            const btnGuide = document.getElementById('btn-mode-guide');
-            const btnLower = document.getElementById('btn-mode-lower');
-            const btnInst = document.getElementById('btn-mode-inst');
             const lowerLabel = document.getElementById('mode-lower-label');
             const drawer = document.getElementById('vocal-slider-drawer');
             const slider = document.getElementById('vocal-custom-slider');
             const badge = document.getElementById('vocal-slider-val');
 
             if (lowerLabel) lowerLabel.innerText = `LOWER ${currentVocalLevel}%`;
-            if (slider && !isDraggingVocalSlider && !isScrubbing) slider.value = currentVocalLevel;
             if (badge) badge.innerText = `${currentVocalLevel}%`;
-
-            if (btnGuide) btnGuide.className = 'mode-pill-btn';
-            if (btnLower) btnLower.className = 'mode-pill-btn';
-            if (btnInst) btnInst.className = 'mode-pill-btn';
+            if (slider && !isLocked('vocal')) slider.value = currentVocalLevel;
 
             document.querySelectorAll('.vocal-preset-chip').forEach(chip => {
-                const p = parseInt(chip.innerText);
-                chip.classList.toggle('active', p === currentVocalLevel);
+                chip.classList.toggle('active', parseInt(chip.innerText) === currentVocalLevel);
             });
 
-            if (currentAudioMode === 'guide') {
-                if (btnGuide) btnGuide.className = 'mode-pill-btn active-guide';
-                if (drawer) drawer.classList.remove('open');
-            } else if (currentAudioMode === 'lower') {
-                if (btnLower) btnLower.className = 'mode-pill-btn active-lower';
-                if (drawer) drawer.classList.add('open');
-            } else {
-                if (btnInst) btnInst.className = 'mode-pill-btn active-inst';
-                if (drawer) drawer.classList.remove('open');
-            }
+            const buttons = {
+                guide: document.getElementById('btn-mode-guide'),
+                lower: document.getElementById('btn-mode-lower'),
+                instrumental: document.getElementById('btn-mode-inst'),
+            };
+            const activeClass = { guide: 'active-guide', lower: 'active-lower', instrumental: 'active-inst' };
+            Object.entries(buttons).forEach(([key, btn]) => {
+                if (btn) btn.className = 'mode-pill-btn' + (key === currentAudioMode ? ` ${activeClass[key]}` : '');
+            });
+
+            if (drawer) drawer.classList.toggle('open', currentAudioMode === 'lower');
         }
 
         function setAudioMode(mode) {
-            // If already in lower mode and user clicks lower again, toggle drawer visibility
             if (mode === 'lower' && currentAudioMode === 'lower') {
-                const drawer = document.getElementById('vocal-slider-drawer');
-                if (drawer) drawer.classList.toggle('open');
+                document.getElementById('vocal-slider-drawer').classList.toggle('open');
                 return;
             }
-
             currentAudioMode = mode;
             updateAudioModeUI(mode, currentVocalLevel);
-
-            const payload = { action: "set_audio_mode", mode: mode, vocal_level: currentVocalLevel };
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify(payload));
-            } else {
-                fetch('/api/player/control', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify(payload)
-                });
-            }
+            send({ action: 'set_audio_mode', mode: mode, vocal_level: currentVocalLevel });
         }
 
-        function handleVocalLevelInput(val) {
+        function applyVocalLevel(val, commit) {
             currentVocalLevel = parseInt(val);
-            const badge = document.getElementById('vocal-slider-val');
-            const lowerLabel = document.getElementById('mode-lower-label');
-            if (badge) badge.innerText = `${currentVocalLevel}%`;
-            if (lowerLabel) lowerLabel.innerText = `LOWER ${currentVocalLevel}%`;
+            lockControl('vocal');
 
+            document.getElementById('vocal-slider-val').innerText = `${currentVocalLevel}%`;
+            document.getElementById('mode-lower-label').innerText = `LOWER ${currentVocalLevel}%`;
             document.querySelectorAll('.vocal-preset-chip').forEach(chip => {
-                const p = parseInt(chip.innerText);
-                chip.classList.toggle('active', p === currentVocalLevel);
+                chip.classList.toggle('active', parseInt(chip.innerText) === currentVocalLevel);
             });
 
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ action: "set_vocal_level", level: currentVocalLevel }));
+            if (commit || (ws && ws.readyState === WebSocket.OPEN)) {
+                send({ action: 'set_vocal_level', level: currentVocalLevel });
             }
-        }
-
-        function handleVocalLevelCommit(val) {
-            handleVocalLevelInput(val);
-            fetch('/api/player/control', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ action: "set_vocal_level", level: currentVocalLevel })
-            });
         }
 
         function setVocalPreset(pct) {
-            const slider = document.getElementById('vocal-custom-slider');
-            if (slider) slider.value = pct;
-            if (currentAudioMode !== 'lower') {
-                setAudioMode('lower');
-            }
-            handleVocalLevelCommit(pct);
+            document.getElementById('vocal-custom-slider').value = pct;
+            if (currentAudioMode !== 'lower') setAudioMode('lower');
+            applyVocalLevel(pct, true);
         }
 
-        // Karaoke Subtitle UI update
         function updateSubtitlesUI(isOn) {
             const btn = document.getElementById('btn-cc-toggle');
-            const text = document.getElementById('cc-pill-text');
-            if (!btn) return;
-
-            if (isOn) {
-                btn.className = "btn-cc-toggle cc-on";
-                if (text) text.innerText = "CC ON";
-            } else {
-                btn.className = "btn-cc-toggle cc-off";
-                if (text) text.innerText = "CC OFF";
-            }
+            btn.className = isOn ? 'btn-cc-toggle cc-on' : 'btn-cc-toggle cc-off';
+            document.getElementById('cc-pill-text').innerText = isOn ? 'CC ON' : 'CC OFF';
         }
 
-        // Instant Subtitle Toggle
         function toggleSubtitles() {
             subtitlesOn = !subtitlesOn;
             updateSubtitlesUI(subtitlesOn);
-
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ action: "set_subtitles", value: subtitlesOn }));
-            } else {
-                fetch('/api/player/control', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ action: 'set_subtitles', value: subtitlesOn })
-                });
-            }
+            send({ action: 'set_subtitles', value: subtitlesOn });
         }
 
-        // Tab Switching
+        function sendPlayerAction(action, value = null) {
+            send({ action: action, value: value });
+        }
+
+        // ---------------------------------------------------------------
+        // Tabs
+        // ---------------------------------------------------------------
         function switchTab(tabId) {
             document.querySelectorAll('.tab-view').forEach(el => el.style.display = 'none');
             document.querySelectorAll('.nav-tab-btn').forEach(btn => btn.classList.remove('active'));
-
             document.getElementById(`tab-${tabId}`).style.display = 'block';
             document.getElementById(`tab-btn-${tabId}`).classList.add('active');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+
+            if (tabId === 'library') loadLibrary();
+            if (tabId === 'settings' && !deviceData) loadDevices();
         }
 
-        // Search Handlers
+        // ---------------------------------------------------------------
+        // Search
+        // ---------------------------------------------------------------
         function handleSearchInput(val) {
-            const clearBtn = document.getElementById('search-clear');
-            clearBtn.style.display = val.length > 0 ? 'block' : 'none';
-
+            document.getElementById('search-clear').style.display = val.length > 0 ? 'block' : 'none';
             clearTimeout(searchTimeout);
             if (val.trim().length >= 2) {
                 searchTimeout = setTimeout(() => executeSearch(val.trim()), 450);
@@ -636,25 +886,24 @@
         function handleSearchKeyPress(e) {
             if (e.key === 'Enter') {
                 clearTimeout(searchTimeout);
+                e.target.blur();
                 executeSearch(document.getElementById('search-input').value.trim());
             }
         }
 
         function clearSearch() {
-            const input = document.getElementById('search-input');
-            input.value = '';
+            document.getElementById('search-input').value = '';
             document.getElementById('search-clear').style.display = 'none';
+            searchResults = [];
             document.getElementById('search-results').innerHTML = `
-                <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
-                    <i class="fa-solid fa-music" style="font-size: 2rem; margin-bottom: 12px; opacity: 0.5;"></i>
+                <div class="glass-panel empty-state">
+                    <i class="fa-solid fa-music"></i>
                     <p>Type a song or artist above to search YouTube</p>
-                </div>
-            `;
+                </div>`;
         }
 
         function quickSearch(term) {
-            const input = document.getElementById('search-input');
-            input.value = term;
+            document.getElementById('search-input').value = term;
             document.getElementById('search-clear').style.display = 'block';
             executeSearch(term);
         }
@@ -666,97 +915,397 @@
                 <div style="text-align: center; padding: 40px; color: var(--accent-cyan);">
                     <i class="fa-solid fa-spinner fa-spin" style="font-size: 2rem; margin-bottom: 12px;"></i>
                     <p style="font-weight: 600;">Searching YouTube for "${escapeHtml(query)}"...</p>
-                </div>
-            `;
+                </div>`;
 
             try {
                 const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
-                const items = await res.json();
+                if (!res.ok) throw new Error('search failed');
+                searchResults = await res.json();
 
-                if (items.length === 0) {
+                if (searchResults.length === 0) {
                     container.innerHTML = `
-                        <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--text-muted);">
-                            <i class="fa-solid fa-circle-exclamation" style="font-size: 2rem; margin-bottom: 12px;"></i>
+                        <div class="glass-panel empty-state">
+                            <i class="fa-solid fa-circle-exclamation"></i>
                             <p>No results found. Try different search terms.</p>
-                        </div>
-                    `;
+                        </div>`;
                     return;
                 }
 
-                container.innerHTML = items.map(item => `
+                // Rendered from an index into searchResults, so titles containing quotes,
+                // apostrophes or angle brackets cannot break the markup.
+                container.innerHTML = searchResults.map((item, idx) => `
                     <div class="song-card">
-                        <img class="song-thumb" src="${item.thumbnail}" alt="Thumbnail" loading="lazy">
+                        <img class="song-thumb" src="${encodeURI(item.thumbnail || '')}" alt="" loading="lazy">
                         <div class="song-details">
                             <div class="song-title">
+                                ${item.cached ? '<span class="badge-cached">⚡ CACHED</span>' : ''}
                                 ${item.badge ? `<span class="search-badge badge-${item.badge.replace(/\s+/g, '-')}">${escapeHtml(item.badge)}</span>` : ''}
                                 ${escapeHtml(item.title)}
                             </div>
                             <div class="song-meta">
                                 <span><i class="fa-brands fa-youtube"></i> ${escapeHtml(item.artist)}</span>
                                 <span>•</span>
-                                <span><i class="fa-solid fa-clock"></i> ${item.duration}</span>
+                                <span><i class="fa-solid fa-clock"></i> ${escapeHtml(item.duration)}</span>
                             </div>
                         </div>
-                        <button class="btn-add-queue" onclick="addSongToQueue('${escapeJs(item.title)}', '${escapeJs(item.artist)}', '${escapeJs(item.url)}', '${escapeJs(item.thumbnail)}', '${item.duration}')">
+                        <button class="btn-add-queue" data-action="queue-search" data-idx="${idx}">
                             <i class="fa-solid fa-plus"></i> Queue
                         </button>
-                    </div>
-                `).join('');
+                    </div>`).join('');
 
             } catch (err) {
                 container.innerHTML = `
-                    <div class="glass-panel" style="padding: 30px; text-align: center; color: var(--accent-rose);">
-                        <i class="fa-solid fa-triangle-exclamation" style="font-size: 2rem; margin-bottom: 12px;"></i>
+                    <div class="glass-panel empty-state" style="color: var(--accent-rose);">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
                         <p>Search failed. Please check network connection.</p>
-                    </div>
-                `;
+                    </div>`;
             }
         }
 
-        // Add song to queue
-        async function addSongToQueue(title, artist, url, thumbnail, duration) {
-            const requester = getSingerName();
-            await fetch('/api/queue/add', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    title: title,
-                    artist: artist,
-                    url: url,
-                    thumbnail: thumbnail,
-                    duration: duration,
-                    requested_by: requester
-                })
-            });
-            switchTab('queue');
+        async function queueSearchResult(idx, button) {
+            const item = searchResults[idx];
+            if (!item) return;
+
+            button.classList.add('is-busy');
+            button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+
+            try {
+                const res = await fetch('/api/queue/add', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        title: item.title,
+                        artist: item.artist,
+                        url: item.url,
+                        thumbnail: item.thumbnail,
+                        duration: item.duration,
+                        requested_by: getSingerName()
+                    })
+                });
+                const data = await res.json();
+                button.innerHTML = '<i class="fa-solid fa-check"></i> Added';
+                toast(data.cached ? `"${item.title}" is cached — ready instantly` : `Queued "${item.title}"`,
+                      data.cached ? 'success' : 'info');
+                setTimeout(() => switchTab('queue'), 500);
+            } catch (err) {
+                button.classList.remove('is-busy');
+                button.innerHTML = '<i class="fa-solid fa-plus"></i> Queue';
+                toast('Could not add song', 'error');
+            }
         }
 
-        // Direct URL submission
+        // ---------------------------------------------------------------
+        // Library / cache management
+        // ---------------------------------------------------------------
+        async function loadLibrary() {
+            const list = document.getElementById('library-list');
+            list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>Loading cache...</p></div>';
+            try {
+                const res = await fetch('/api/library');
+                libraryData = await res.json();
+                libraryLoaded = true;
+                renderLibrary();
+            } catch (err) {
+                list.innerHTML = '<div class="empty-state" style="color: var(--accent-rose);"><i class="fa-solid fa-triangle-exclamation"></i><p>Could not load library</p></div>';
+            }
+        }
+
+        function renderLibrary() {
+            const stats = libraryData.stats || {};
+            document.getElementById('cache-song-count').innerText = stats.song_count || 0;
+            document.getElementById('cache-size').innerText = formatBytes(stats.total_bytes || 0);
+            document.getElementById('cache-reclaim').innerText = formatBytes(stats.orphan_bytes || 0);
+
+            const filter = (document.getElementById('library-filter').value || '').trim().toLowerCase();
+            const entries = (libraryData.entries || []).filter(e =>
+                !filter || (e.title || '').toLowerCase().includes(filter) || (e.artist || '').toLowerCase().includes(filter));
+
+            const list = document.getElementById('library-list');
+            if (entries.length === 0) {
+                list.innerHTML = `
+                    <div class="glass-panel empty-state">
+                        <i class="fa-solid fa-compact-disc"></i>
+                        <p>${filter ? 'No cached songs match that filter.' : 'Nothing cached yet. Songs you queue are kept here so they replay instantly.'}</p>
+                    </div>`;
+            } else {
+                list.innerHTML = entries.map(e => `
+                    <div class="library-card ${e.queued ? 'is-queued' : ''}">
+                        <img class="library-thumb" src="${encodeURI(e.thumbnail || '')}" alt="" loading="lazy"
+                             onerror="this.style.visibility='hidden'">
+                        <div class="library-info">
+                            <div class="library-title">${escapeHtml(e.title)}</div>
+                            <div class="library-meta">
+                                <span>${escapeHtml(e.artist || '')}</span>
+                                <span class="library-chip chip-size">${formatBytes(e.size_bytes)}</span>
+                                ${e.has_subtitles ? '<span class="library-chip chip-cc">CC</span>' : ''}
+                                ${e.has_pitch ? '<span class="library-chip chip-score">SCORING</span>' : ''}
+                                ${e.best_score ? `<span class="library-chip chip-best">${e.best_score.toLocaleString()} · ${escapeHtml(e.best_singer)}</span>` : ''}
+                                ${e.play_count ? `<span>${e.play_count}×</span>` : ''}
+                            </div>
+                        </div>
+                        <div class="library-actions">
+                            <button class="action-btn-sm action-btn-play" title="Queue instantly"
+                                    data-action="lib-queue" data-key="${escapeHtml(e.key)}">
+                                <i class="fa-solid fa-bolt"></i>
+                            </button>
+                            <button class="action-btn-sm action-btn-delete" title="Delete from cache"
+                                    data-action="lib-delete" data-key="${escapeHtml(e.key)}">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </div>`).join('');
+            }
+
+            const orphans = libraryData.orphans || [];
+            const orphanBox = document.getElementById('orphan-container');
+            if (orphans.length === 0) {
+                orphanBox.innerHTML = '';
+            } else {
+                const totalFiles = orphans.reduce((n, g) => n + g.files.length, 0);
+                orphanBox.innerHTML = `
+                    <div class="orphan-panel">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px;">
+                            <div>
+                                <div style="font-size: 0.9rem; font-weight: 700; color: var(--accent-rose);">
+                                    <i class="fa-solid fa-broom"></i> Unindexed leftovers
+                                </div>
+                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 3px;">
+                                    ${totalFiles} files from earlier sessions · ${formatBytes(orphans.reduce((n, g) => n + g.size_bytes, 0))}
+                                </div>
+                            </div>
+                            <button class="btn-add-queue" style="background: linear-gradient(135deg, var(--accent-rose), var(--accent-magenta)); padding: 8px 14px;"
+                                    data-action="purge-orphans">
+                                <i class="fa-solid fa-trash"></i> Purge
+                            </button>
+                        </div>
+                        ${orphans.slice(0, 12).map(g => `
+                            <div class="orphan-row">
+                                <span class="orphan-key">${escapeHtml(g.key)}</span>
+                                <span>${g.files.length} files · ${formatBytes(g.size_bytes)}</span>
+                            </div>`).join('')}
+                        ${orphans.length > 12 ? `<div class="orphan-row"><span>… and ${orphans.length - 12} more groups</span><span></span></div>` : ''}
+                    </div>`;
+            }
+        }
+
+        async function queueFromLibrary(key, button) {
+            button.classList.add('is-busy');
+            try {
+                const res = await fetch(`/api/library/${encodeURIComponent(key)}/queue`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ requested_by: getSingerName() })
+                });
+                if (!res.ok) throw new Error();
+                const data = await res.json();
+                toast(`"${data.song.title}" queued instantly`, 'success');
+                loadLibrary();
+            } catch (err) {
+                toast('Could not queue that song', 'error');
+            } finally {
+                button.classList.remove('is-busy');
+            }
+        }
+
+        async function deleteFromLibrary(key, button) {
+            const entry = (libraryData.entries || []).find(e => e.key === key);
+            const name = entry ? entry.title : 'this song';
+            if (!confirm(`Delete "${name}" from the cache?\n\nIts video, stems and analysis files will be removed. It can always be downloaded again.`)) return;
+
+            button.classList.add('is-busy');
+            try {
+                const res = await fetch(`/api/library/${encodeURIComponent(key)}`, { method: 'DELETE' });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.detail || 'delete failed');
+                }
+                const data = await res.json();
+                toast(`Deleted — ${formatBytes(data.freed_bytes)} freed`, 'success');
+                loadLibrary();
+            } catch (err) {
+                toast(err.message || 'Could not delete', 'error');
+                button.classList.remove('is-busy');
+            }
+        }
+
+        async function purgeOrphans(button) {
+            const orphans = libraryData.orphans || [];
+            const total = orphans.reduce((n, g) => n + g.size_bytes, 0);
+            if (!confirm(`Permanently delete ${orphans.length} leftover file groups (${formatBytes(total)})?\n\nThese belong to songs that are no longer in the library.`)) return;
+
+            button.classList.add('is-busy');
+            try {
+                const res = await fetch('/api/library/purge-orphans', { method: 'POST' });
+                const data = await res.json();
+                toast(`Purged ${data.removed_files} files — ${formatBytes(data.freed_bytes)} freed`, 'success', 4000);
+                loadLibrary();
+            } catch (err) {
+                toast('Purge failed', 'error');
+                button.classList.remove('is-busy');
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Audio devices & settings
+        // ---------------------------------------------------------------
+        async function loadDevices() {
+            try {
+                const res = await fetch('/api/devices');
+                deviceData = await res.json();
+                settings = deviceData.settings || {};
+
+                const outSelect = document.getElementById('output-device-select');
+                outSelect.innerHTML = deviceData.outputs.map(d =>
+                    `<option value="${escapeHtml(d.id)}">${escapeHtml(d.description)}</option>`).join('');
+                outSelect.value = settings.audio_output_device || '';
+
+                const inSelect = document.getElementById('input-device-select');
+                inSelect.innerHTML = deviceData.inputs.map(d =>
+                    `<option value="${escapeHtml(d.id)}">${d.is_monitor ? '🔁 ' : '🎤 '}${escapeHtml(d.description)}</option>`).join('');
+                inSelect.value = settings.audio_input_device || '';
+
+                document.getElementById('switch-scoring').classList.toggle('on', settings.scoring_enabled !== false);
+                document.getElementById('switch-octave').classList.toggle('on', settings.score_octave_agnostic !== false);
+                document.getElementById('switch-osd').classList.toggle('on', settings.score_osd !== false);
+
+                const latency = settings.mic_latency_ms !== undefined ? settings.mic_latency_ms : 160;
+                document.getElementById('latency-slider').value = latency;
+                document.getElementById('latency-value').innerText = `${latency} ms`;
+
+                const err = (deviceData.scoring || {}).mic_error;
+                if (err) document.getElementById('mic-status-hint').innerHTML =
+                    `<span style="color: var(--accent-rose);">${escapeHtml(err)}</span>`;
+            } catch (err) {
+                toast('Could not load audio devices', 'error');
+            }
+        }
+
+        async function saveOutputDevice(value) {
+            try {
+                await fetch('/api/devices', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ audio_output_device: value })
+                });
+                toast('Output device switched', 'success');
+            } catch (err) {
+                toast('Could not switch output device', 'error');
+            }
+        }
+
+        async function saveInputDevice(value) {
+            const device = (deviceData ? deviceData.inputs : []).find(d => d.id === value);
+            try {
+                await fetch('/api/devices', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        audio_input_device: value,
+                        audio_input_backend: device ? device.backend : 'pulse'
+                    })
+                });
+                toast('Microphone switched', 'success');
+            } catch (err) {
+                toast('Could not switch microphone', 'error');
+            }
+        }
+
+        async function saveSetting(key, value) {
+            settings[key] = value;
+            try {
+                await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ [key]: value })
+                });
+            } catch (err) {
+                toast('Could not save setting', 'error');
+            }
+        }
+
+        function toggleSetting(key, el) {
+            const next = !el.classList.contains('on');
+            el.classList.toggle('on', next);
+            saveSetting(key, next);
+        }
+
+        async function toggleMicMonitor() {
+            micMonitorOn = !micMonitorOn;
+            const btn = document.getElementById('btn-mic-monitor');
+            const hint = document.getElementById('mic-status-hint');
+
+            btn.innerText = micMonitorOn ? 'Stop Test' : 'Start Test';
+            btn.classList.toggle('active', micMonitorOn);
+
+            if (!micMonitorOn) {
+                document.getElementById('mic-meter-fill').style.width = '0%';
+                hint.innerText = 'Tap "Start Test" and sing — the bar should move.';
+            } else {
+                hint.innerText = 'Listening...';
+            }
+
+            try {
+                const res = await fetch('/api/score/mic-monitor', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ on: micMonitorOn })
+                });
+                const data = await res.json();
+                const scoring = data.scoring || {};
+                if (micMonitorOn) {
+                    if (scoring.mic_error) {
+                        hint.innerHTML = `<span style="color: var(--accent-rose);">${escapeHtml(scoring.mic_error)}</span>`;
+                    } else if (scoring.capturing) {
+                        hint.innerText = 'Microphone open — sing to see the level.';
+                    } else if (data.status === 'disabled') {
+                        hint.innerText = 'Enable live pitch scoring first.';
+                    }
+                }
+            } catch (err) {
+                hint.innerHTML = '<span style="color: var(--accent-rose);">Microphone test failed</span>';
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Add / upload
+        // ---------------------------------------------------------------
         async function submitDirectUrl() {
-            const urlInput = document.getElementById('direct-url-input');
-            const url = urlInput.value.trim();
-            if (!url) return;
+            const input = document.getElementById('direct-url-input');
+            const url = input.value.trim();
+            if (!url) {
+                toast('Paste a link first', 'error');
+                return;
+            }
 
-            await fetch('/api/queue/add', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    title: 'Direct Link Video',
-                    artist: 'Web Link',
-                    url: url,
-                    requested_by: getSingerName()
-                })
-            });
-
-            urlInput.value = '';
-            switchTab('queue');
+            const btn = document.getElementById('btn-direct-url');
+            btn.classList.add('is-busy');
+            try {
+                const res = await fetch('/api/queue/add', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        title: 'Direct Link Video',
+                        artist: 'Web Link',
+                        url: url,
+                        requested_by: getSingerName()
+                    })
+                });
+                const data = await res.json();
+                input.value = '';
+                toast(data.cached ? 'Already cached — ready instantly' : 'Added to queue', 'success');
+                switchTab('queue');
+            } catch (err) {
+                toast('Could not add that link', 'error');
+            } finally {
+                btn.classList.remove('is-busy');
+            }
         }
 
-        // File upload handling
         function handleFileSelected(input) {
             if (input.files && input.files[0]) {
                 const file = input.files[0];
-                document.getElementById('file-upload-label').innerText = `${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)`;
+                document.getElementById('file-upload-label').innerText =
+                    `${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)`;
                 document.getElementById('btn-start-upload').style.display = 'flex';
             }
         }
@@ -766,7 +1315,7 @@
             if (!fileInput.files || fileInput.files.length === 0) return;
 
             const uploadBtn = document.getElementById('btn-start-upload');
-            uploadBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Uploading...`;
+            uploadBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Uploading...';
             uploadBtn.disabled = true;
 
             const formData = new FormData();
@@ -774,98 +1323,137 @@
             formData.append('requested_by', getSingerName());
 
             try {
-                await fetch('/api/queue/upload', {
-                    method: 'POST',
-                    body: formData
-                });
+                const res = await fetch('/api/queue/upload', { method: 'POST', body: formData });
+                if (!res.ok) throw new Error();
                 fileInput.value = '';
-                document.getElementById('file-upload-label').innerText = "Tap to select file from device";
+                document.getElementById('file-upload-label').innerText = 'Tap to select file from device';
                 uploadBtn.style.display = 'none';
-                uploadBtn.disabled = false;
-                uploadBtn.innerHTML = `<i class="fa-solid fa-upload"></i> Start Upload & Process`;
+                toast('Upload complete — processing started', 'success');
                 switchTab('queue');
             } catch (err) {
-                alert('Upload failed. Try again.');
+                toast('Upload failed. Try again.', 'error');
+            } finally {
                 uploadBtn.disabled = false;
-                uploadBtn.innerHTML = `<i class="fa-solid fa-upload"></i> Start Upload & Process`;
+                uploadBtn.innerHTML = '<i class="fa-solid fa-upload"></i> Start Upload & Process';
             }
         }
 
-        async function bumpSong(songId) {
-            await fetch(`/api/queue/bump/${songId}`, { method: 'POST' });
-        }
+        // ---------------------------------------------------------------
+        // Queue item actions (event delegation)
+        // ---------------------------------------------------------------
+        async function queueAction(action, songId, button) {
+            const routes = {
+                bump: [`/api/queue/bump/${songId}`, 'POST'],
+                retry: [`/api/queue/retry/${songId}`, 'POST'],
+                remove: [`/api/queue/${songId}`, 'DELETE'],
+            };
 
-        async function playSong(songId) {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ action: "play_song", song_id: songId }));
-            } else {
-                await fetch(`/api/player/play/${songId}`, { method: 'POST' });
+            if (action === 'play') {
+                send({ action: 'play_song', song_id: songId });
+                return;
+            }
+
+            const route = routes[action];
+            if (!route) return;
+
+            button.classList.add('is-busy');
+            try {
+                const res = await fetch(route[0], { method: route[1] });
+                if (!res.ok) throw new Error();
+                if (action === 'remove') toast('Removed from queue', 'info', 1600);
+                if (action === 'bump') toast('Bumped to the front', 'success', 1600);
+            } catch (err) {
+                toast('That did not work', 'error');
+                button.classList.remove('is-busy');
             }
         }
 
-        async function deleteSong(songId) {
-            await fetch(`/api/queue/${songId}`, { method: 'DELETE' });
+        document.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-action]');
+            if (!btn) return;
+            const action = btn.dataset.action;
+
+            if (action === 'queue-search') return queueSearchResult(parseInt(btn.dataset.idx), btn);
+            if (action === 'lib-queue') return queueFromLibrary(btn.dataset.key, btn);
+            if (action === 'lib-delete') return deleteFromLibrary(btn.dataset.key, btn);
+            if (action === 'purge-orphans') return purgeOrphans(btn);
+            if (btn.dataset.id) return queueAction(action, btn.dataset.id, btn);
+        });
+
+        // ---------------------------------------------------------------
+        // Sliders (pointer-aware so server updates never yank them mid-drag)
+        // ---------------------------------------------------------------
+        function bindSlider(id, name, onInput, onCommit) {
+            const el = document.getElementById(id);
+            const startDrag = () => { drag[name] = true; };
+            const endDrag = () => {
+                drag[name] = false;
+                lockControl(name);
+                if (onCommit) onCommit(el.value);
+            };
+
+            ['pointerdown', 'touchstart', 'mousedown'].forEach(ev =>
+                el.addEventListener(ev, startDrag, { passive: true }));
+            ['pointerup', 'touchend', 'mouseup', 'touchcancel', 'pointercancel'].forEach(ev =>
+                el.addEventListener(ev, endDrag, { passive: true }));
+
+            el.addEventListener('input', () => onInput(el.value));
+            el.addEventListener('change', () => {
+                drag[name] = false;
+                lockControl(name);
+                if (onCommit) onCommit(el.value);
+            });
         }
 
-        async function retrySong(songId) {
-            await fetch(`/api/queue/retry/${songId}`, { method: 'POST' });
+        function initSliders() {
+            bindSlider('playback-scrubber', 'scrub',
+                (v) => { document.getElementById('time-current').innerText = formatSeconds(v); },
+                (v) => sendPlayerAction('seek', parseFloat(v)));
+
+            bindSlider('volume-slider', 'volume',
+                () => {},
+                (v) => sendPlayerAction('volume', parseInt(v)));
+
+            bindSlider('vocal-custom-slider', 'vocal',
+                (v) => applyVocalLevel(v, false),
+                (v) => applyVocalLevel(v, true));
         }
 
-        // Player Actions
-        function sendPlayerAction(action, value = null) {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ action: action, value: value }));
-            } else {
-                fetch('/api/player/control', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ action: action, value: value })
-                });
-            }
-        }
+        // ---------------------------------------------------------------
+        // Modals & utilities
+        // ---------------------------------------------------------------
+        function openQrModal() { document.getElementById('qr-modal').classList.add('active'); }
+        function closeQrModal(e) { document.getElementById('qr-modal').classList.remove('active'); }
 
-        // Timeline Scrubbing
-        function handleScrubInput(val) {
-            isScrubbing = true;
-            document.getElementById('time-current').innerText = formatSeconds(val);
-        }
-
-        function handleScrubCommit(val) {
-            isScrubbing = false;
-            sendPlayerAction('seek', parseFloat(val));
-        }
-
-        function handleVolumeChange(val) {
-            sendPlayerAction('volume', parseInt(val));
-        }
-
-        // QR Code Modal
-        function openQrModal() {
-            document.getElementById('qr-modal').classList.add('active');
-        }
-
-        function closeQrModal(e) {
-            document.getElementById('qr-modal').classList.remove('active');
-        }
-
-        // Utilities
         function formatSeconds(secs) {
-            if (!secs || isNaN(secs)) return "00:00";
-            const m = Math.floor(secs / 60);
-            const s = Math.floor(secs % 60);
-            return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            const n = parseFloat(secs);
+            if (!n || isNaN(n)) return '00:00';
+            const m = Math.floor(n / 60);
+            const s = Math.floor(n % 60);
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
         }
 
-        function escapeHtml(str) {
-            return str ? str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") : '';
+        function formatBytes(bytes) {
+            const n = Number(bytes) || 0;
+            if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+            if (n >= 1e6) return `${(n / 1e6).toFixed(0)} MB`;
+            if (n >= 1e3) return `${(n / 1e3).toFixed(0)} KB`;
+            return `${n} B`;
         }
 
-        function escapeJs(str) {
-            return str ? str.replace(/'/g, "\\'").replace(/"/g, '\\"') : '';
+        function escapeHtml(value) {
+            if (value === null || value === undefined) return '';
+            return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
         window.addEventListener('DOMContentLoaded', () => {
             initSingerName();
+            initSliders();
             initWebSocket();
         });
     </script>

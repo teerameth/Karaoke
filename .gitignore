@@ -20,10 +20,14 @@ storage/separated/*
 !storage/separated/.gitkeep
 storage/remuxed/*
 !storage/remuxed/.gitkeep
+storage/pitch/*
+!storage/pitch/.gitkeep
 storage/models/*.onnx
 !storage/models/.gitkeep
 storage/models/download_checks.json
 storage/queue.json
+storage/library.json
+storage/settings.json
 
 # Generated QR Codes & Temporary files
 static/qr/*.png

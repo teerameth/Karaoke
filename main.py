@@ -5,6 +5,7 @@ import time
 import socket
 import asyncio
 import logging
+import threading
 import subprocess
 import shutil
 import uuid
@@ -33,6 +34,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+import devices
+from config import config
+from library import library, make_cache_key
+from scoring import ScoringEngine, MAX_SCORE
 from worker import KaraokeWorker, SongItem, find_node_binary, find_ytdlp_binary, BASE_DIR, STORAGE_DIR, DOWNLOAD_DIR, REMUXED_DIR
 
 # Configure Logging
@@ -96,6 +101,15 @@ def find_mpv_binary() -> Optional[str]:
 
 # --- MPV IPC Controller ---
 class MPVController:
+    """
+    Drives the MPV player over its JSON IPC socket.
+
+    The connection is kept open and reused: playback position is polled several times a
+    second by the scoring engine, and opening a fresh Unix socket per property read adds
+    up quickly. Responses are matched by request id so that MPV's asynchronous event
+    stream cannot be mistaken for a command result.
+    """
+
     def __init__(self, ipc_socket_path: str = "/tmp/mpv-karaoke.ipc"):
         self.ipc_path = ipc_socket_path
         self.process: Optional[subprocess.Popen] = None
@@ -105,6 +119,94 @@ class MPVController:
         self.sub_visibility = True
         self.last_spawn_time = 0
         self.current_volume = 100
+        self.alive = False
+
+        self._sock: Optional[socket.socket] = None
+        self._sock_lock = threading.RLock()
+        self._recv_buffer = b""
+        self._request_id = 0
+
+    # -- connection handling ---------------------------------------------
+
+    def _disconnect(self):
+        if self._sock:
+            try:
+                self._sock.close()
+            except Exception:
+                pass
+        self._sock = None
+        self._recv_buffer = b""
+
+    def _ensure_connected(self) -> bool:
+        if self._sock is not None:
+            return True
+        if not os.path.exists(self.ipc_path):
+            return False
+        try:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(2.0)
+            sock.connect(self.ipc_path)
+            self._sock = sock
+            self._recv_buffer = b""
+            return True
+        except Exception:
+            self._disconnect()
+            return False
+
+    def _read_line(self) -> Optional[bytes]:
+        while b"\n" not in self._recv_buffer:
+            try:
+                chunk = self._sock.recv(8192)
+            except socket.timeout:
+                return None
+            except Exception:
+                return None
+            if not chunk:
+                return None
+            self._recv_buffer += chunk
+        line, self._recv_buffer = self._recv_buffer.split(b"\n", 1)
+        return line
+
+    def send_command(self, command_list: list) -> Optional[dict]:
+        """Sends a command to MPV and returns its reply (None when MPV is unreachable)."""
+        with self._sock_lock:
+            for attempt in (1, 2):  # one silent retry across a dropped socket
+                if not self._ensure_connected():
+                    self.alive = False
+                    return None
+
+                self._request_id += 1
+                request_id = self._request_id
+                payload = json.dumps({"command": command_list, "request_id": request_id}) + "\n"
+
+                try:
+                    self._sock.sendall(payload.encode("utf-8"))
+                except Exception:
+                    self._disconnect()
+                    continue
+
+                deadline = time.time() + 2.0
+                while time.time() < deadline:
+                    line = self._read_line()
+                    if line is None:
+                        self._disconnect()
+                        break
+                    if not line.strip():
+                        continue
+                    try:
+                        message = json.loads(line.decode("utf-8"))
+                    except Exception:
+                        continue
+                    if "event" in message:
+                        continue  # asynchronous notification, not our reply
+                    if message.get("request_id") == request_id:
+                        self.alive = True
+                        return message
+                else:
+                    self._disconnect()
+                    break
+            self.alive = False
+            return None
 
     def ensure_mpv_running(self):
         """Spawns MPV player process with IPC server enabled if not already active."""
@@ -121,6 +223,7 @@ class MPVController:
                 return
 
         # Clean stale socket
+        self._disconnect()
         if os.path.exists(self.ipc_path):
             try:
                 os.remove(self.ipc_path)
@@ -156,32 +259,28 @@ class MPVController:
                 "--sub-shadow-offset=2",
                 "--sub-pos=92",
                 "--sub-margin-y=40",
+                # OSD styling for the live score overlay drawn on top of the video
+                "--osd-font=sans-serif",
+                "--osd-font-size=30",
+                "--osd-bold=yes",
+                "--osd-border-size=2.5",
+                "--osd-align-x=right",
+                "--osd-align-y=top",
+                "--osd-margin-x=40",
+                "--osd-margin-y=30",
             ]
+
+            output_device = config.get("audio_output_device", "")
+            if output_device:
+                cmd.append(f"--audio-device={output_device}")
+
             try:
                 self.process = subprocess.Popen(cmd, env=env)
                 time.sleep(1.0)
             except Exception as e:
                 logger.error(f"Failed to spawn mpv process: {e}")
 
-    def send_command(self, command_list: list) -> Optional[dict]:
-        """Sends JSON command list to MPV IPC socket."""
-        if not os.path.exists(self.ipc_path):
-            return None
-
-        try:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.settimeout(1.5)
-            sock.connect(self.ipc_path)
-            message = json.dumps({"command": command_list}) + "\n"
-            sock.sendall(message.encode("utf-8"))
-
-            response_data = sock.recv(4096)
-            sock.close()
-            if response_data:
-                return json.loads(response_data.decode("utf-8"))
-        except Exception:
-            pass
-        return None
+    # -- playback --------------------------------------------------------
 
     def load_file(self, file_path: str):
         logger.info(f"MPV loading file: {file_path}")
@@ -199,6 +298,9 @@ class MPVController:
     def toggle_pause(self):
         self.send_command(["cycle", "pause"])
 
+    def stop(self):
+        self.send_command(["stop"])
+
     def restart(self):
         self.send_command(["seek", 0, "absolute"])
         self.play()
@@ -210,6 +312,40 @@ class MPVController:
     def set_volume(self, volume: int):
         self.current_volume = max(0, min(100, volume))
         self.send_command(["set_property", "volume", self.current_volume])
+
+    def show_osd(self, text: str, duration_ms: int = 900):
+        """Draws a short message over the video (used for the live score readout)."""
+        self.send_command(["show-text", text, duration_ms])
+
+    def get_time_pos(self) -> Optional[float]:
+        """Current playback position in seconds, or None when nothing is playing."""
+        res = self.send_command(["get_property", "time-pos"])
+        if res and res.get("data") is not None:
+            paused = self.send_command(["get_property", "pause"])
+            if paused and paused.get("data") is True:
+                return None
+            return float(res["data"])
+        return None
+
+    # -- audio routing ---------------------------------------------------
+
+    def get_audio_device_list(self) -> Optional[list]:
+        res = self.send_command(["get_property", "audio-device-list"])
+        return res.get("data") if res else None
+
+    def set_audio_device(self, device_name: str) -> bool:
+        """Switches the physical output device without interrupting playback."""
+        target = device_name or "auto"
+        res = self.send_command(["set_property", "audio-device", target])
+        ok = bool(res and res.get("error") == "success")
+        logger.info(f"MPV IPC: Audio output device -> {target} ({'ok' if ok else 'failed'})")
+        return ok
+
+    def get_audio_device(self) -> str:
+        res = self.send_command(["get_property", "audio-device"])
+        return res.get("data", "") if res else ""
+
+    # -- audio mode ------------------------------------------------------
 
     def apply_audio_mode(self):
         """Applies current audio mode (guide, instrumental, or lower vocal mix) to MPV with loudness compensation."""
@@ -246,6 +382,13 @@ class MPVController:
     def set_vocal_guide(self, on: bool):
         self.set_audio_mode("guide" if on else "instrumental")
 
+    def cycle_audio_mode(self):
+        """Cycles guide -> lower -> instrumental -> guide."""
+        order = {"guide": "lower", "lower": "instrumental", "instrumental": "guide"}
+        self.set_audio_mode(order.get(self.audio_mode, "guide"))
+
+    # -- subtitles -------------------------------------------------------
+
     def toggle_subtitles(self):
         self.sub_visibility = not self.sub_visibility
         logger.info(f"MPV IPC: Toggling subtitle visibility -> {self.sub_visibility}")
@@ -256,9 +399,12 @@ class MPVController:
         logger.info(f"MPV IPC: Setting subtitle visibility -> {self.sub_visibility}")
         return self.send_command(["set_property", "sub-visibility", "yes" if on else "no"])
 
+    # -- status ----------------------------------------------------------
+
     def get_status(self) -> dict:
-        """Query MPV player status."""
+        """Query MPV player status. `responding` reports whether MPV answered at all."""
         time_pos = self.send_command(["get_property", "time-pos"])
+        responding = time_pos is not None
         duration = self.send_command(["get_property", "duration"])
         paused = self.send_command(["get_property", "pause"])
         idle = self.send_command(["get_property", "idle-active"])
@@ -279,11 +425,14 @@ class MPVController:
             "vocal_level": self.vocal_level,
             "vocal_guide_on": (self.audio_mode == "guide"),
             "sub_visibility": (sub_vis.get("data") in [True, "yes"] if sub_vis and "data" in sub_vis else self.sub_visibility),
+            "responding": responding,
+            "audio_device": config.get("audio_output_device", ""),
         }
 
 
 mpv_player = MPVController()
 worker = KaraokeWorker()
+scorer = ScoringEngine(config, mpv_player.get_time_pos)
 
 
 # --- Connection & WebSocket Manager ---
@@ -318,18 +467,80 @@ manager = ConnectionManager()
 
 async def broadcast_state():
     """Broadcasts combined queue and player state to all connected WebSockets."""
-    player_status = mpv_player.get_status()
     payload = {
         "type": "STATE_UPDATE",
         "queue": worker.get_queue_data(),
         "current_song": worker.current_song.to_dict() if worker.current_song else None,
-        "player": player_status,
+        "player": mpv_player.get_status(),
         "active_clients": len(manager.active_connections),
     }
     await manager.broadcast(payload)
 
 
 worker.set_broadcast_callback(broadcast_state)
+
+
+# --- Playback coordination (shared by REST, WebSocket and the auto-advance loop) ---
+
+_playback_started_at = 0.0
+PLAYBACK_GRACE_SEC = 3.0  # ignore "idle/eof" right after loading a file
+
+
+def start_playback(song: SongItem):
+    """Loads a song into MPV and opens a scoring session for its singer."""
+    global _playback_started_at
+
+    if worker.current_song and worker.current_song.id != song.id:
+        if worker.current_song.status == "PLAYING":
+            worker.current_song.status = "READY"
+        finish_scoring(record=True)
+
+    worker.current_song = song
+    song.status = "PLAYING"
+    _playback_started_at = time.time()
+
+    mpv_player.load_file(song.remuxed_mkv_path)
+    mpv_player.play()
+
+    if song.cache_key:
+        library.mark_played(song.cache_key)
+
+    scorer.start_song(
+        song_id=song.id,
+        cache_key=song.cache_key,
+        title=song.title,
+        singer=song.requested_by,
+        pitch_path=song.pitch_path,
+    )
+
+
+_pending_results: List[dict] = []
+
+
+def finish_scoring(record: bool = True):
+    """Closes the scoring session and stores the scorecard for broadcasting."""
+    result = scorer.end_song(record=record)
+    if not result:
+        return None
+    if result.get("cache_key"):
+        result["is_high_score"] = library.record_score(
+            result["cache_key"], result["score"], result["singer"]
+        )
+    _pending_results.append(result)
+    return result
+
+
+async def flush_score_results():
+    while _pending_results:
+        result = _pending_results.pop(0)
+        await manager.broadcast({"type": "SCORE_RESULT", "result": result})
+
+
+def advance_to_next_ready() -> Optional[SongItem]:
+    next_song = worker.get_next_ready_song()
+    if next_song:
+        start_playback(next_song)
+    return next_song
 
 
 # --- Background Task: MPV Event / Auto-play Monitor ---
@@ -341,12 +552,23 @@ async def mpv_monitor_loop():
             mpv_player.ensure_mpv_running()
             status = mpv_player.get_status()
 
+            # Never advance the queue on a dead player: when MPV is not answering, every
+            # property read falls back to "idle", which would silently drain the queue.
+            if not status.get("responding"):
+                await broadcast_state()
+                continue
+
+            within_grace = (time.time() - _playback_started_at) < PLAYBACK_GRACE_SEC
+            finished = status.get("eof_reached") or status.get("idle")
+
             # Case 1: Current song finished playing (EOF reached or MPV became idle)
-            if worker.current_song and (status.get("eof_reached") or status.get("idle")):
+            if worker.current_song and finished and not within_grace:
                 logger.info(f"Playback finished for: {worker.current_song.title}")
+                finish_scoring(record=True)
                 worker.current_song.status = "COMPLETED"
                 worker.remove_song(worker.current_song.id)
                 worker.current_song = None
+                await flush_score_results()
                 await broadcast_state()
 
             # Case 2: No song playing and MPV is idle -> auto-start next READY song
@@ -354,10 +576,7 @@ async def mpv_monitor_loop():
                 next_song = worker.get_next_ready_song()
                 if next_song:
                     logger.info(f"Auto-playing ready song: {next_song.title}")
-                    worker.current_song = next_song
-                    next_song.status = "PLAYING"
-                    mpv_player.load_file(next_song.remuxed_mkv_path)
-                    mpv_player.play()
+                    start_playback(next_song)
                     await broadcast_state()
             else:
                 # Actively playing track, periodic telemetry broadcast
@@ -368,10 +587,51 @@ async def mpv_monitor_loop():
             logger.error(f"Error in mpv monitor loop: {e}")
 
 
+async def score_broadcast_loop():
+    """Pushes live scoring telemetry at ~10 Hz on its own lightweight message type."""
+    last_osd = 0.0
+    while True:
+        try:
+            await asyncio.sleep(0.1)
+            snapshot = scorer.snapshot()
+            if not (snapshot.get("active") or snapshot.get("capturing")):
+                await asyncio.sleep(0.4)
+                continue
+
+            await manager.broadcast({"type": "SCORE_UPDATE", "score": snapshot})
+            await flush_score_results()
+
+            # MPV runs fullscreen on top of the TV page, so the score is also drawn
+            # straight onto the video through MPV's own OSD.
+            now = time.time()
+            if snapshot.get("active") and config.get("score_osd", True) and now - last_osd >= 0.25:
+                last_osd = now
+                judgement = snapshot.get("judgement") or ""
+                combo = snapshot.get("combo") or 0
+                line = f"{snapshot['score']:,}  {snapshot.get('grade', '')}"
+                if judgement:
+                    line += f"\n{judgement}"
+                if combo > 25:
+                    line += f"  x{combo}"
+                mpv_player.show_osd(line, 600)
+
+        except Exception as e:
+            logger.error(f"Error in score broadcast loop: {e}")
+            await asyncio.sleep(1.0)
+
+
 @app.on_event("startup")
 async def startup_event():
     mpv_player.ensure_mpv_running()
+    if config.get("audio_output_device"):
+        mpv_player.set_audio_device(config.get("audio_output_device"))
     asyncio.create_task(mpv_monitor_loop())
+    asyncio.create_task(score_broadcast_loop())
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    scorer.stop_capture()
 
 
 # --- REST API Endpoints ---
@@ -480,22 +740,28 @@ async def search_youtube(q: str):
                             badge = "OFFICIAL AUDIO"
                             score = 40
 
+                        url = data.get("webpage_url") or f"https://www.youtube.com/watch?v={vid_id}"
+                        cache_key = make_cache_key("youtube", url)
+                        cached_entry = library.get_ready(cache_key)
+
                         results_map[vid_id] = {
                             "id": vid_id,
                             "title": title,
                             "artist": data.get("uploader", "YouTube"),
-                            "url": data.get("webpage_url") or f"https://www.youtube.com/watch?v={vid_id}",
+                            "url": url,
                             "thumbnail": data.get("thumbnail") or f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg",
                             "duration": dur_str,
                             "badge": badge,
-                            "_score": score,
+                            # Tell the UI this one is already processed and will start instantly
+                            "cached": bool(cached_entry),
+                            "_score": score + (25 if cached_entry else 0),
                         }
                     except Exception:
                         continue
         except Exception as e:
             logger.error(f"Search query '{search_q}' failed: {e}")
 
-    # Sort by priority score (Official MVs first)
+    # Sort by priority score (cached and Official MVs first)
     sorted_results = sorted(results_map.values(), key=lambda x: x["_score"], reverse=True)
     for item in sorted_results:
         item.pop("_score", None)
@@ -539,14 +805,14 @@ async def add_to_queue(payload: dict):
     )
     worker.add_song(song)
     await broadcast_state()
-    return {"status": "ok", "song": song.to_dict()}
+    return {"status": "ok", "song": song.to_dict(), "cached": song.from_cache}
 
 
 @app.post("/api/queue/upload")
 async def upload_local_file(file: UploadFile = File(...), requested_by: str = Form("Mobile Singer")):
     song_id = str(uuid.uuid4())[:8]
     ext = file.filename.split(".")[-1] if "." in file.filename else "mp4"
-    dest_path = DOWNLOAD_DIR / f"{song_id}.{ext}"
+    dest_path = DOWNLOAD_DIR / f"upload_{song_id}.{ext}"
 
     with open(dest_path, "wb") as f:
         shutil.copyfileobj(file.file, f)
@@ -563,13 +829,18 @@ async def upload_local_file(file: UploadFile = File(...), requested_by: str = Fo
     )
     worker.add_song(song)
     await broadcast_state()
-    return {"status": "ok", "song": song.to_dict()}
+    return {"status": "ok", "song": song.to_dict(), "cached": song.from_cache}
 
 
 @app.delete("/api/queue/{song_id}")
 async def remove_from_queue(song_id: str):
+    if worker.current_song and worker.current_song.id == song_id:
+        finish_scoring(record=True)
+        worker.current_song = None
+        mpv_player.stop()
     success = worker.remove_song(song_id)
     if success:
+        await flush_score_results()
         await broadcast_state()
         return {"status": "ok"}
     raise HTTPException(status_code=404, detail="Song not found in queue")
@@ -597,19 +868,15 @@ async def retry_queued_song(song_id: str):
 async def skip_song():
     logger.info("Skip song command received.")
     if worker.current_song:
+        finish_scoring(record=True)
         worker.current_song.status = "COMPLETED"
         worker.remove_song(worker.current_song.id)
         worker.current_song = None
 
-    next_ready = worker.get_next_ready_song()
-    if next_ready:
-        worker.current_song = next_ready
-        next_ready.status = "PLAYING"
-        mpv_player.load_file(next_ready.remuxed_mkv_path)
-        mpv_player.play()
-    else:
-        mpv_player.send_command(["stop"])
+    if not advance_to_next_ready():
+        mpv_player.stop()
 
+    await flush_score_results()
     await broadcast_state()
     return {"status": "ok"}
 
@@ -624,75 +891,240 @@ async def play_specific_song(song_id: str):
             break
     if not target:
         raise HTTPException(status_code=404, detail="Song not found in queue")
-    if target.status != "READY":
+    if target.status not in ("READY", "PLAYING"):
         raise HTTPException(status_code=400, detail=f"Song is not ready yet (status: {target.status})")
 
-    if worker.current_song and worker.current_song.id != target.id:
-        worker.current_song.status = "READY"
-
     logger.info(f"Direct play command for song: {target.title} ({target.id})")
-    worker.current_song = target
-    target.status = "PLAYING"
-    mpv_player.load_file(target.remuxed_mkv_path)
-    mpv_player.play()
+    start_playback(target)
+    await flush_score_results()
     await broadcast_state()
     return {"status": "ok", "song": target.to_dict()}
 
 
-@app.post("/api/player/control")
-async def player_control(payload: dict):
-    action = payload.get("action")
+async def apply_player_action(action: str, payload: dict) -> dict:
+    """
+    Single implementation of every transport/audio command, shared by the REST endpoint
+    and the WebSocket handler so the two can never drift apart.
+    """
     value = payload.get("value")
 
-    if action in ["play", "toggle_pause"]:
+    if action in ("play", "toggle_pause"):
         if not worker.current_song:
-            next_ready = worker.get_next_ready_song()
-            if next_ready:
-                logger.info(f"Play triggered with idle player. Starting: {next_ready.title}")
-                worker.current_song = next_ready
-                next_ready.status = "PLAYING"
-                mpv_player.load_file(next_ready.remuxed_mkv_path)
-                mpv_player.play()
+            if advance_to_next_ready():
                 await broadcast_state()
                 return {"status": "ok", "player": mpv_player.get_status()}
         if action == "play":
             mpv_player.play()
         else:
             mpv_player.toggle_pause()
+
     elif action == "pause":
         mpv_player.pause()
+
+    elif action == "play_song":
+        song_id = payload.get("song_id")
+        if song_id:
+            await play_specific_song(song_id)
+            return {"status": "ok", "player": mpv_player.get_status()}
+
+    elif action == "skip":
+        await skip_song()
+        return {"status": "ok", "player": mpv_player.get_status()}
+
     elif action == "restart":
         mpv_player.restart()
+
     elif action == "seek":
-        mpv_player.seek(float(value), absolute=True)
+        try:
+            mpv_player.seek(float(value), absolute=True)
+        except (TypeError, ValueError):
+            pass
+
     elif action == "volume":
-        mpv_player.set_volume(int(value))
+        try:
+            mpv_player.set_volume(int(value))
+        except (TypeError, ValueError):
+            pass
+
     elif action == "set_audio_mode":
         mode = payload.get("mode") or value or "guide"
-        vocal_lvl = payload.get("vocal_level")
-        mpv_player.set_audio_mode(mode, vocal_lvl)
+        mpv_player.set_audio_mode(mode, payload.get("vocal_level"))
+
     elif action == "set_vocal_level":
-        level = int(payload.get("level") or value or 50)
-        mpv_player.set_vocal_level(level)
+        try:
+            mpv_player.set_vocal_level(int(payload.get("level") or value or 50))
+        except (TypeError, ValueError):
+            pass
+
     elif action == "toggle_vocal_guide":
-        # Cycle between guide -> lower -> instrumental
-        if mpv_player.audio_mode == "guide":
-            mpv_player.set_audio_mode("lower")
-        elif mpv_player.audio_mode == "lower":
-            mpv_player.set_audio_mode("instrumental")
-        else:
-            mpv_player.set_audio_mode("guide")
+        mpv_player.cycle_audio_mode()
+
     elif action == "set_vocal_guide":
-        on_flag = True if value in [True, "on", 1, "1"] else False
-        mpv_player.set_vocal_guide(on=on_flag)
+        mpv_player.set_vocal_guide(on=value in [True, "on", 1, "1"])
+
     elif action == "toggle_subtitles":
         mpv_player.toggle_subtitles()
+
     elif action == "set_subtitles":
-        on_flag = True if value in [True, "on", 1, "1"] else False
-        mpv_player.set_subtitles(on=on_flag)
+        mpv_player.set_subtitles(on=value in [True, "on", 1, "1"])
+
+    else:
+        return {"status": "unknown_action", "action": action}
 
     await broadcast_state()
     return {"status": "ok", "player": mpv_player.get_status()}
+
+
+@app.post("/api/player/control")
+async def player_control(payload: dict):
+    action = payload.get("action")
+    return await apply_player_action(action, payload)
+
+
+# --- Song Library / Cache Management ---
+
+@app.get("/api/library")
+async def get_library(q: str = ""):
+    """Browsable list of every cached song plus reclaimable disk usage."""
+    entries = [e.to_api_dict() for e in library.all_entries()]
+    if q:
+        needle = q.strip().lower()
+        entries = [e for e in entries
+                   if needle in (e.get("title", "") or "").lower()
+                   or needle in (e.get("artist", "") or "").lower()]
+    for entry in entries:
+        entry["queued"] = worker.queue_contains_key(entry["key"])
+    return {
+        "entries": entries,
+        "stats": library.stats(),
+        "orphans": library.orphan_groups(),
+    }
+
+
+@app.post("/api/library/{key}/queue")
+async def queue_from_library(key: str, payload: dict = None):
+    """Re-queues a cached song instantly (no download, no AI separation)."""
+    requested_by = (payload or {}).get("requested_by", "Guest Singer")
+    song = worker.queue_cached_song(key, requested_by)
+    if not song:
+        raise HTTPException(status_code=404, detail="Song is not in the cache any more")
+    await broadcast_state()
+    return {"status": "ok", "song": song.to_dict()}
+
+
+@app.delete("/api/library/{key}")
+async def delete_library_entry(key: str):
+    """Deletes a cached song and every file belonging to it."""
+    if worker.current_song and worker.current_song.cache_key == key:
+        raise HTTPException(status_code=409, detail="Cannot delete the song that is currently playing")
+
+    for song in list(worker.queue):
+        if song.cache_key == key:
+            worker.remove_song(song.id)
+
+    result = library.delete(key)
+    await broadcast_state()
+    return {"status": "ok", **result}
+
+
+@app.post("/api/library/{key}/prune")
+async def prune_library_entry(key: str):
+    """Frees the intermediate working files of a cached song, keeping it playable."""
+    freed = library.prune_intermediates(key)
+    return {"status": "ok", "freed_bytes": freed}
+
+
+@app.post("/api/library/purge-orphans")
+async def purge_orphans():
+    """Removes storage files that no cached song claims (leftovers from earlier runs)."""
+    result = library.delete_orphans()
+    return {"status": "ok", **result}
+
+
+@app.get("/api/pitch/{song_id}")
+async def get_pitch_track(song_id: str):
+    """Serves the reference note track so the TV can draw the pitch ribbon."""
+    song = None
+    if worker.current_song and worker.current_song.id == song_id:
+        song = worker.current_song
+    else:
+        for item in worker.queue:
+            if item.id == song_id:
+                song = item
+                break
+    if not song or not song.pitch_path or not os.path.exists(song.pitch_path):
+        raise HTTPException(status_code=404, detail="No pitch reference for this song")
+    return FileResponse(song.pitch_path, media_type="application/json")
+
+
+# --- Audio Devices & Settings ---
+
+@app.get("/api/devices")
+async def get_audio_devices():
+    return {
+        "inputs": devices.list_input_devices(),
+        "outputs": devices.list_output_devices(mpv_player.get_audio_device_list),
+        "settings": config.to_dict(),
+        "mpv_current_output": mpv_player.get_audio_device(),
+        "scoring": scorer.snapshot(),
+    }
+
+
+@app.post("/api/devices")
+async def set_audio_devices(payload: dict):
+    """Applies an output and/or input device selection immediately."""
+    changed = {}
+
+    if "audio_output_device" in payload:
+        device_name = payload.get("audio_output_device") or ""
+        config.set("audio_output_device", device_name)
+        mpv_player.set_audio_device(device_name)
+        changed["audio_output_device"] = device_name
+
+    if "audio_input_device" in payload:
+        device_id = payload.get("audio_input_device") or ""
+        backend = payload.get("audio_input_backend") or "pulse"
+        config.update({"audio_input_device": device_id, "audio_input_backend": backend})
+        changed["audio_input_device"] = device_id
+        # Reopen the capture stream on the newly chosen microphone
+        scorer.restart_capture()
+
+    await broadcast_state()
+    return {"status": "ok", "changed": changed, "settings": config.to_dict()}
+
+
+@app.get("/api/settings")
+async def get_settings():
+    return {"settings": config.to_dict(), "scoring": scorer.snapshot()}
+
+
+@app.post("/api/settings")
+async def update_settings(payload: dict):
+    config.update(payload)
+    if "scoring_enabled" in payload and not payload["scoring_enabled"]:
+        scorer.end_song(record=False)
+        scorer.stop_capture()
+    if "mic_gain" in payload or "audio_input_device" in payload:
+        scorer.restart_capture()
+    return {"status": "ok", "settings": config.to_dict()}
+
+
+@app.get("/api/score")
+async def get_score():
+    return {"score": scorer.snapshot(), "last_result": scorer.last_result}
+
+
+@app.post("/api/score/mic-monitor")
+async def toggle_mic_monitor(payload: dict):
+    """Starts/stops microphone capture on its own, for level metering in Settings."""
+    on = payload.get("on", True)
+    if on:
+        started = scorer.start_capture()
+        await asyncio.sleep(0.6)  # let ffmpeg open the device so errors surface here
+        return {"status": "ok" if started else "disabled", "scoring": scorer.snapshot()}
+    if not scorer.session:
+        scorer.stop_capture()
+    return {"status": "ok", "scoring": scorer.snapshot()}
 
 
 # --- WebSocket Endpoint ---
@@ -706,6 +1138,7 @@ async def websocket_endpoint(websocket: WebSocket):
             "queue": worker.get_queue_data(),
             "current_song": worker.current_song.to_dict() if worker.current_song else None,
             "player": mpv_player.get_status(),
+            "score": scorer.snapshot(),
             "active_clients": len(manager.active_connections),
         }
     )
@@ -714,69 +1147,12 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             data = await websocket.receive_json()
             action = data.get("action")
-            value = data.get("value")
 
-            if action == "play_song":
-                song_id = data.get("song_id")
-                if song_id:
-                    await play_specific_song(song_id)
-            elif action in ["toggle_pause", "play"]:
-                if not worker.current_song:
-                    next_ready = worker.get_next_ready_song()
-                    if next_ready:
-                        logger.info(f"WebSocket play triggered. Starting: {next_ready.title}")
-                        worker.current_song = next_ready
-                        next_ready.status = "PLAYING"
-                        mpv_player.load_file(next_ready.remuxed_mkv_path)
-                        mpv_player.play()
-                        await broadcast_state()
-                        continue
-                if action == "play":
-                    mpv_player.play()
-                else:
-                    mpv_player.toggle_pause()
-                await broadcast_state()
-            elif action == "set_audio_mode":
-                mode = data.get("mode") or value or "guide"
-                vocal_lvl = data.get("vocal_level")
-                mpv_player.set_audio_mode(mode, vocal_lvl)
-                await broadcast_state()
-            elif action == "set_vocal_level":
-                level = int(data.get("level") or value or 50)
-                mpv_player.set_vocal_level(level)
-                await broadcast_state()
-            elif action == "toggle_vocal_guide":
-                if mpv_player.audio_mode == "guide":
-                    mpv_player.set_audio_mode("lower")
-                elif mpv_player.audio_mode == "lower":
-                    mpv_player.set_audio_mode("instrumental")
-                else:
-                    mpv_player.set_audio_mode("guide")
-                await broadcast_state()
-            elif action == "set_vocal_guide":
-                on_flag = True if value in [True, "on", 1, "1"] else False
-                mpv_player.set_vocal_guide(on=on_flag)
-                await broadcast_state()
-            elif action == "toggle_subtitles":
-                mpv_player.toggle_subtitles()
-                await broadcast_state()
-            elif action == "set_subtitles":
-                on_flag = True if value in [True, "on", 1, "1"] else False
-                mpv_player.set_subtitles(on=on_flag)
-                await broadcast_state()
-            elif action == "skip":
-                await skip_song()
-            elif action == "restart":
-                mpv_player.restart()
-                await broadcast_state()
-            elif action == "seek":
-                mpv_player.seek(float(value), absolute=True)
-                await broadcast_state()
-            elif action == "volume":
-                mpv_player.set_volume(int(value))
-                await broadcast_state()
-            elif action == "ping":
+            if action == "ping":
                 await websocket.send_json({"type": "PONG"})
+                continue
+
+            await apply_player_action(action, data)
 
     except WebSocketDisconnect:
         manager.disconnect(websocket)

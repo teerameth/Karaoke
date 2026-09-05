@@ -39,6 +39,15 @@ for _lib_dir in _venv_nvidia.glob("python*/site-packages/nvidia/*/lib"):
             except Exception:
                 pass
 
+from library import (
+    library,
+    LibraryEntry,
+    make_cache_key,
+    extract_youtube_id,
+    PITCH_DIR,
+)
+from pitch import extract_reference_pitch, load_pitch_track
+
 logger = logging.getLogger("karaoke.worker")
 logger.setLevel(logging.INFO)
 if not logger.handlers:
@@ -93,6 +102,7 @@ class SongItem:
         thumbnail: str = "",
         duration: str = "00:00",
         requested_by: str = "Guest",
+        cache_key: str = "",
     ):
         self.id = song_id
         self.title = title
@@ -103,6 +113,11 @@ class SongItem:
         self.duration = duration
         self.requested_by = requested_by
         self.created_at = time.time()
+
+        # Stable content key identifying this song in the processing cache. Two queue
+        # entries for the same YouTube video share one key and therefore one set of files.
+        self.cache_key = cache_key or make_cache_key(source_type, source_url)
+        self.from_cache = False
 
         # Status states: PENDING, DOWNLOADING, SEPARATING, REMUXING, READY, PLAYING, COMPLETED, FAILED
         self.status = "PENDING"
@@ -117,6 +132,7 @@ class SongItem:
         self.vocals_path = ""
         self.subtitle_path = ""
         self.remuxed_mkv_path = ""
+        self.pitch_path = ""
 
     def to_dict(self) -> dict:
         return {
@@ -136,6 +152,10 @@ class SongItem:
             "has_subtitles": bool(self.subtitle_path and os.path.exists(self.subtitle_path)),
             "remuxed_mkv_path": self.remuxed_mkv_path,
             "created_at": self.created_at,
+            "cache_key": self.cache_key,
+            "from_cache": self.from_cache,
+            "pitch_path": self.pitch_path,
+            "scorable": bool(self.pitch_path and os.path.exists(self.pitch_path)),
         }
 
     @classmethod
@@ -149,6 +169,7 @@ class SongItem:
             thumbnail=data.get("thumbnail", ""),
             duration=data.get("duration", "00:00"),
             requested_by=data.get("requested_by", "Guest"),
+            cache_key=data.get("cache_key", ""),
         )
         item.status = data.get("status", "PENDING")
         item.progress = data.get("progress", 0)
@@ -156,11 +177,24 @@ class SongItem:
         item.error_message = data.get("error_message", "")
         item.subtitle_path = data.get("subtitle_path", "")
         item.remuxed_mkv_path = data.get("remuxed_mkv_path", "")
+        item.pitch_path = data.get("pitch_path", "")
+        item.from_cache = data.get("from_cache", False)
         item.created_at = data.get("created_at", time.time())
+
         if item.remuxed_mkv_path and os.path.exists(item.remuxed_mkv_path):
+            # A song mid-playback when the server stopped goes back to the ready pool
             item.status = "READY"
             item.progress = 100
             item.status_text = "Ready for playback"
+        elif item.status in ("READY", "PLAYING", "COMPLETED"):
+            # Its cached media was deleted (or never finished): queue it for reprocessing
+            # instead of handing MPV a path that no longer exists.
+            item.status = "PENDING"
+            item.progress = 0
+            item.status_text = "Queued in line..."
+            item.remuxed_mkv_path = ""
+            item.pitch_path = ""
+            item.subtitle_path = ""
         return item
 
 
@@ -231,11 +265,43 @@ class KaraokeWorker:
 
     def add_song(self, song: SongItem) -> SongItem:
         self.queue.append(song)
+
+        cached = library.get_ready(song.cache_key)
+        if cached:
+            # Already processed before: make it playable immediately instead of
+            # re-downloading and re-separating the same audio.
+            self._adopt_cache_entry(song, cached)
+
         self._save_queue()
-        logger.info(f"Added song: {song.title} ({song.id}) requested by {song.requested_by}")
+        logger.info(
+            f"Added song: {song.title} ({song.id}) requested by {song.requested_by}"
+            f"{' [instant cache hit]' if song.from_cache else ''}"
+        )
         asyncio.create_task(self.notify_update())
-        asyncio.create_task(self.process_next())
+        if not song.from_cache:
+            asyncio.create_task(self.process_next())
         return song
+
+    def queue_cached_song(self, cache_key: str, requested_by: str = "Guest") -> Optional[SongItem]:
+        """Queues a song straight from the library cache (no download, no processing)."""
+        entry = library.get_ready(cache_key)
+        if not entry:
+            return None
+        song = SongItem(
+            song_id=str(uuid.uuid4())[:8],
+            title=entry.title,
+            artist=entry.artist,
+            source_type=entry.source_type,
+            source_url=entry.source_url,
+            thumbnail=entry.thumbnail,
+            duration=entry.duration,
+            requested_by=requested_by,
+            cache_key=entry.key,
+        )
+        return self.add_song(song)
+
+    def queue_contains_key(self, cache_key: str) -> bool:
+        return any(s.cache_key == cache_key for s in self.queue)
 
     def remove_song(self, song_id: str) -> bool:
         for idx, song in enumerate(self.queue):
@@ -304,19 +370,110 @@ class KaraokeWorker:
             # Continue processing next available song in queue
             asyncio.create_task(self.process_next())
 
+    # ------------------------------------------------------------------
+    # Cache helpers
+    # ------------------------------------------------------------------
+
+    MEDIA_EXTS = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv",
+                  ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac"}
+
+    @staticmethod
+    def _existing_file(path: str, min_bytes: int = 4096) -> Optional[str]:
+        """Returns the path when it exists and looks complete, else None."""
+        try:
+            if path and os.path.exists(path) and os.path.getsize(path) >= min_bytes:
+                return path
+        except OSError:
+            pass
+        return None
+
+    def _cached_media_file(self, key: str) -> Optional[str]:
+        """Finds an already-downloaded source video/audio file for this cache key."""
+        candidates = [f for f in DOWNLOAD_DIR.glob(f"{key}.*")
+                      if f.suffix.lower() in self.MEDIA_EXTS]
+        generated = DOWNLOAD_DIR / f"{key}_vid.mp4"
+        if generated.exists():
+            candidates.append(generated)
+        candidates = [f for f in candidates if f.stat().st_size >= 4096]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda f: 0 if f.suffix.lower() in
+                        (".mp4", ".mkv", ".webm", ".mov", ".avi") else 1)
+        return str(candidates[0])
+
+    def _adopt_cache_entry(self, song: SongItem, entry: LibraryEntry):
+        """Points a queued song at an already-processed song in the cache."""
+        song.raw_video_path = entry.raw_video_path
+        song.original_audio_path = entry.original_audio_path
+        song.instrumental_path = entry.instrumental_path
+        song.vocals_path = entry.vocals_path
+        song.subtitle_path = entry.subtitle_path
+        song.remuxed_mkv_path = entry.remuxed_mkv_path
+        song.pitch_path = entry.pitch_path
+        song.from_cache = True
+        if not song.thumbnail:
+            song.thumbnail = entry.thumbnail
+        if entry.duration and song.duration in ("", "00:00", "Local"):
+            song.duration = entry.duration
+        song.status = "READY"
+        song.progress = 100
+        song.status_text = "Loaded instantly from cache"
+        logger.info(f"[CACHE HIT] '{song.title}' served from cache key '{entry.key}' - no download needed.")
+
+    def _register_in_library(self, song: SongItem) -> LibraryEntry:
+        entry = LibraryEntry(
+            song.cache_key,
+            title=song.title,
+            artist=song.artist,
+            thumbnail=song.thumbnail,
+            duration=song.duration,
+            source_type=song.source_type,
+            source_url=song.source_url,
+            video_id=extract_youtube_id(song.source_url) or "",
+            raw_video_path=song.raw_video_path,
+            original_audio_path=song.original_audio_path,
+            vocals_path=song.vocals_path,
+            instrumental_path=song.instrumental_path,
+            subtitle_path=song.subtitle_path,
+            remuxed_mkv_path=song.remuxed_mkv_path,
+            pitch_path=song.pitch_path,
+        )
+        return library.put(entry)
+
+    # ------------------------------------------------------------------
+    # Processing pipeline
+    # ------------------------------------------------------------------
+
     async def _process_song(self, song: SongItem):
-        logger.info(f"==> Starting processing pipeline for: '{song.title}' [{song.id}]")
+        key = song.cache_key or make_cache_key(song.source_type, song.source_url)
+        song.cache_key = key
+
+        # --- Fast path: this exact song has been processed before -------------
+        cached = library.get_ready(key)
+        if cached:
+            self._adopt_cache_entry(song, cached)
+            await self.notify_update()
+            return
+
+        logger.info(f"==> Starting processing pipeline for: '{song.title}' [{song.id}] cache_key={key}")
 
         try:
             # -------------------------------------------------------------
-            # STEP A: Ingestion & Download
+            # STEP A: Ingestion & Download (skipped when media is already cached)
             # -------------------------------------------------------------
             song.status = "DOWNLOADING"
             song.progress = 10
-            song.status_text = "Downloading media stream from YouTube..."
-            await self.notify_update()
+            existing_media = self._cached_media_file(key)
+            if existing_media:
+                song.status_text = "Reusing previously downloaded media..."
+                await self.notify_update()
+                raw_file = existing_media
+                logger.info(f"[CACHE] Skipping download; reusing {raw_file}")
+            else:
+                song.status_text = "Downloading media stream from YouTube..."
+                await self.notify_update()
+                raw_file = await self._download_media(song)
 
-            raw_file = await self._download_media(song)
             song.raw_video_path = raw_file
             song.progress = 30
             song.status_text = "Extracting audio track..."
@@ -326,7 +483,7 @@ class KaraokeWorker:
             song.raw_video_path = await self._ensure_video_stream(song.raw_video_path, song)
 
             # Extract 44.1kHz stereo PCM WAV for separation
-            orig_audio = await self._extract_audio(song.raw_video_path, song.id)
+            orig_audio = await self._extract_audio(song.raw_video_path, key)
             song.original_audio_path = orig_audio
 
             # -------------------------------------------------------------
@@ -334,13 +491,21 @@ class KaraokeWorker:
             # -------------------------------------------------------------
             song.status = "SEPARATING"
             song.progress = 40
-            song.status_text = "AI Isolating instrumental track (CUDA RTX 4060)..."
-            await self.notify_update()
+            cached_inst = self._existing_file(str(SEPARATED_DIR / f"{key}_instrumental.wav"))
+            cached_voc = self._existing_file(str(SEPARATED_DIR / f"{key}_vocals.wav"))
+            if cached_inst and cached_voc:
+                song.status_text = "Reusing cached AI-separated stems..."
+                await self.notify_update()
+                inst_audio, voc_audio = cached_inst, cached_voc
+                logger.info(f"[CACHE] Skipping AI separation; reusing stems for {key}")
+            else:
+                song.status_text = "AI Isolating instrumental track (CUDA RTX 4060)..."
+                await self.notify_update()
+                inst_audio, voc_audio = await self._isolate_vocal_and_instrumental(orig_audio, key)
 
-            inst_audio, voc_audio = await self._isolate_vocal_and_instrumental(orig_audio, song.id)
             song.instrumental_path = inst_audio
             song.vocals_path = voc_audio
-            song.progress = 80
+            song.progress = 75
             song.status_text = "Separation complete. Preparing dual-track remux..."
             await self.notify_update()
 
@@ -351,23 +516,41 @@ class KaraokeWorker:
             #   Track 2 (sid 1): Synchronized Karaoke Subtitles
             # -------------------------------------------------------------
             song.status = "REMUXING"
-            song.progress = 85
+            song.progress = 80
             song.status_text = "Processing karaoke subtitles & remuxing container..."
             await self.notify_update()
 
-            sub_path = await self._find_or_extract_subtitles(song.id, song.vocals_path, song.title, song.artist)
+            sub_path = await self._find_or_extract_subtitles(key, song.title, song.artist)
             song.subtitle_path = sub_path or ""
 
-            mkv_path = await self._remux_dual_track(
-                song.raw_video_path, song.original_audio_path, song.instrumental_path, song.id, song.subtitle_path
-            )
+            cached_mkv = self._existing_file(str(REMUXED_DIR / f"{key}_karaoke.mkv"), min_bytes=65536)
+            if cached_mkv:
+                logger.info(f"[CACHE] Skipping remux; reusing {cached_mkv}")
+                mkv_path = cached_mkv
+            else:
+                mkv_path = await self._remux_dual_track(
+                    song.raw_video_path, song.original_audio_path, song.instrumental_path,
+                    key, song.subtitle_path
+                )
             song.remuxed_mkv_path = mkv_path
+
+            # -------------------------------------------------------------
+            # STEP D: Reference pitch analysis for live vocal scoring
+            # -------------------------------------------------------------
+            song.progress = 92
+            song.status_text = "Analysing vocal melody for live scoring..."
+            await self.notify_update()
+            song.pitch_path = await self._analyze_pitch(song.vocals_path, key)
 
             # Successfully completed!
             song.status = "READY"
             song.progress = 100
             song.status_text = "Ready for playback"
-            logger.info(f"[SUCCESS] Song ready with subtitles ({bool(song.subtitle_path)}): '{song.title}' -> {mkv_path}")
+            self._register_in_library(song)
+            logger.info(
+                f"[SUCCESS] '{song.title}' ready -> {mkv_path} "
+                f"(subtitles: {bool(song.subtitle_path)}, scoring: {bool(song.pitch_path)})"
+            )
             await self.notify_update()
 
         except Exception as e:
@@ -378,6 +561,29 @@ class KaraokeWorker:
             song.error_message = str(e)
             await self.notify_update()
 
+    async def _analyze_pitch(self, vocals_path: str, key: str) -> str:
+        """
+        Builds (or reuses) the reference note track that live scoring grades against.
+        Never fatal: a song without a pitch track simply cannot be scored.
+        """
+        out_path = str(PITCH_DIR / f"{key}_pitch.json")
+        if os.path.exists(out_path) and load_pitch_track(out_path):
+            logger.info(f"[CACHE] Reusing pitch reference for {key}")
+            return out_path
+
+        if not vocals_path or not os.path.exists(vocals_path):
+            return ""
+
+        try:
+            loop = asyncio.get_running_loop()
+            track = await loop.run_in_executor(
+                None, extract_reference_pitch, vocals_path, out_path
+            )
+            return out_path if track else ""
+        except Exception as e:
+            logger.error(f"Pitch analysis failed for {key}: {e}")
+            return ""
+
     async def _download_media(self, song: SongItem) -> str:
         """Downloads YouTube or external URL using yt-dlp with JavaScript runtime, video quality priority & subtitles."""
         if song.source_type == "file":
@@ -385,7 +591,7 @@ class KaraokeWorker:
                 return song.source_url
             raise FileNotFoundError(f"Local file not found: {song.source_url}")
 
-        out_template = str(DOWNLOAD_DIR / f"{song.id}.%(ext)s")
+        out_template = str(DOWNLOAD_DIR / f"{song.cache_key}.%(ext)s")
         ytdlp_bin = find_ytdlp_binary()
         node_bin = find_node_binary()
 
@@ -422,7 +628,7 @@ class KaraokeWorker:
         stdout, stderr = await proc.communicate()
 
         valid_media_exts = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac"}
-        candidates = list(DOWNLOAD_DIR.glob(f"{song.id}.*"))
+        candidates = list(DOWNLOAD_DIR.glob(f"{song.cache_key}.*"))
         media_files = [f for f in candidates if f.suffix.lower() in valid_media_exts]
 
         # If primary format failed and no media file was obtained, attempt audio-only fallback
@@ -450,7 +656,7 @@ class KaraokeWorker:
             )
             stdout_fb, stderr_fb = await proc_fb.communicate()
 
-            candidates = list(DOWNLOAD_DIR.glob(f"{song.id}.*"))
+            candidates = list(DOWNLOAD_DIR.glob(f"{song.cache_key}.*"))
             media_files = [f for f in candidates if f.suffix.lower() in valid_media_exts]
 
             # If still empty, perform automated intelligent YouTube search fallback
@@ -507,7 +713,7 @@ class KaraokeWorker:
                     )
                     await proc_dl.communicate()
 
-                    candidates = list(DOWNLOAD_DIR.glob(f"{song.id}.*"))
+                    candidates = list(DOWNLOAD_DIR.glob(f"{song.cache_key}.*"))
                     media_files = [f for f in candidates if f.suffix.lower() in valid_media_exts]
                     if media_files:
                         logger.info(f"Search fallback download succeeded with: {fb_url}")
@@ -547,10 +753,17 @@ class KaraokeWorker:
             return media_path
 
         # Generate sleek 1080p visual backdrop using thumbnail still image or color backdrop
-        video_out = str(DOWNLOAD_DIR / f"{song.id}_vid.mp4")
-        
+        video_out = str(DOWNLOAD_DIR / f"{song.cache_key}_vid.mp4")
+
+        # Reuse a previously generated backdrop for this cache key
+        if self._existing_file(video_out, min_bytes=65536):
+            logger.info(f"[CACHE] Reusing generated still-image video: {video_out}")
+            return video_out
+
         # Check if local thumbnail image exists
-        thumb_candidates = list(DOWNLOAD_DIR.glob(f"{song.id}*.jpg")) + list(DOWNLOAD_DIR.glob(f"{song.id}*.png")) + list(DOWNLOAD_DIR.glob(f"{song.id}*.webp"))
+        thumb_candidates = (list(DOWNLOAD_DIR.glob(f"{song.cache_key}*.jpg"))
+                            + list(DOWNLOAD_DIR.glob(f"{song.cache_key}*.png"))
+                            + list(DOWNLOAD_DIR.glob(f"{song.cache_key}*.webp")))
         thumb_path = str(thumb_candidates[0]) if thumb_candidates else None
 
         if thumb_path and os.path.exists(thumb_path):
@@ -600,9 +813,12 @@ class KaraokeWorker:
             return video_out
         return media_path
 
-    async def _extract_audio(self, video_path: str, song_id: str) -> str:
+    async def _extract_audio(self, video_path: str, cache_key: str) -> str:
         """Extracts high quality 44.1kHz 16-bit stereo WAV for separation."""
-        audio_out = str(DOWNLOAD_DIR / f"{song_id}_orig.wav")
+        audio_out = str(DOWNLOAD_DIR / f"{cache_key}_orig.wav")
+        if self._existing_file(audio_out, min_bytes=65536):
+            logger.info(f"[CACHE] Reusing extracted audio: {audio_out}")
+            return audio_out
         cmd = [
             "ffmpeg",
             "-y",
@@ -621,10 +837,10 @@ class KaraokeWorker:
             raise RuntimeError(f"FFmpeg audio extraction failed: {stderr.decode()}")
         return audio_out
 
-    async def _isolate_vocal_and_instrumental(self, audio_path: str, song_id: str) -> (str, str):
+    async def _isolate_vocal_and_instrumental(self, audio_path: str, cache_key: str) -> (str, str):
         """Runs audio-separator with CUDA acceleration to isolate the instrumental track."""
-        inst_target_path = str(SEPARATED_DIR / f"{song_id}_instrumental.wav")
-        voc_target_path = str(SEPARATED_DIR / f"{song_id}_vocals.wav")
+        inst_target_path = str(SEPARATED_DIR / f"{cache_key}_instrumental.wav")
+        voc_target_path = str(SEPARATED_DIR / f"{cache_key}_vocals.wav")
 
         def _run_separation_thread():
             try:
@@ -645,8 +861,8 @@ class KaraokeWorker:
                 output_files = self._separator_instance.separate(
                     audio_path,
                     custom_output_names={
-                        "Vocals": f"{song_id}_vocals",
-                        "Instrumental": f"{song_id}_instrumental",
+                        "Vocals": f"{cache_key}_vocals",
+                        "Instrumental": f"{cache_key}_instrumental",
                     }
                 )
                 logger.info(f"GPU separation produced outputs: {output_files}")
@@ -716,8 +932,7 @@ class KaraokeWorker:
         shutil.copyfile(audio_path, inst_target_path)
         return inst_target_path, audio_path
 
-    @staticmethod
-    async def _find_or_extract_subtitles(self, song_id: str, vocal_path: str, title: str = "", artist: str = "") -> Optional[str]:
+    async def _find_or_extract_subtitles(self, cache_key: str, title: str = "", artist: str = "") -> Optional[str]:
         """
         Locates authentic downloaded YouTube subtitles / captions (.srt, .vtt, .ass).
         Prioritizes the native song language (e.g. Thai subtitles for Thai songs).
@@ -730,7 +945,7 @@ class KaraokeWorker:
         all_download_files = list(DOWNLOAD_DIR.iterdir()) if DOWNLOAD_DIR.exists() else []
         candidates = [
             f for f in all_download_files 
-            if f.name.startswith(song_id) and f.suffix.lower() in [".srt", ".vtt", ".ass"]
+            if f.name.startswith(cache_key) and f.suffix.lower() in [".srt", ".vtt", ".ass"]
         ]
 
         # Convert .vtt/.ass to .srt if found
@@ -747,7 +962,7 @@ class KaraokeWorker:
         # All available .srt files for this song (ignoring any legacy _ai_karaoke.srt)
         srt_files = [
             f for f in DOWNLOAD_DIR.iterdir() 
-            if f.name.startswith(song_id) and f.suffix.lower() == ".srt" and "_ai_karaoke" not in f.name
+            if f.name.startswith(cache_key) and f.suffix.lower() == ".srt" and "_ai_karaoke" not in f.name
         ] if DOWNLOAD_DIR.exists() else []
         if srt_files:
             # Language ranking function
@@ -794,7 +1009,7 @@ class KaraokeWorker:
         video_path: str,
         orig_audio_path: str,
         inst_audio_path: str,
-        song_id: str,
+        cache_key: str,
         subtitle_path: Optional[str] = None,
     ) -> str:
         """
@@ -804,7 +1019,7 @@ class KaraokeWorker:
           - Audio Stream 1 (aid 2): Separated Instrumental Track
           - Subtitle Stream (sid 1): Synchronized Karaoke Subtitles
         """
-        mkv_output = str(REMUXED_DIR / f"{song_id}_karaoke.mkv")
+        mkv_output = str(REMUXED_DIR / f"{cache_key}_karaoke.mkv")
 
         cmd = [
             "ffmpeg",

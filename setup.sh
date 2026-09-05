@@ -52,7 +52,7 @@ fi
 
 # 3. Create Storage & Models Directories
 echo "[+] Initializing storage directories..."
-mkdir -p storage/downloads storage/separated storage/remuxed storage/models static/qr bin
+mkdir -p storage/downloads storage/separated storage/remuxed storage/pitch storage/models static/qr bin
 
 # 4. Set up Python Virtual Environment
 VENV_DIR="venv"
