@@ -46,6 +46,11 @@ logger = logging.getLogger("karaoke.main")
 
 app = FastAPI(title="AI Karaoke Web App & Player")
 
+# Both entry points (mobile remote "/" and TV display "/tv"), the startup banner and the
+# join QR code are all derived from this, so changing it moves the whole app.
+SERVER_HOST = os.environ.get("KARAOKE_HOST", "0.0.0.0")
+SERVER_PORT = int(os.environ.get("KARAOKE_PORT", "8000"))
+
 # Static & Templates setup
 STATIC_DIR = BASE_DIR / "static"
 TEMPLATES_DIR = BASE_DIR / "templates"
@@ -639,7 +644,7 @@ async def shutdown_event():
 @app.get("/", response_class=HTMLResponse)
 async def get_mobile_remote(request: Request):
     local_ip = get_local_ip()
-    remote_url = f"http://{local_ip}:8000/"
+    remote_url = f"http://{local_ip}:{SERVER_PORT}/"
     qr_img_url = generate_qr_code(remote_url)
     return templates.TemplateResponse(
         request=request,
@@ -651,7 +656,7 @@ async def get_mobile_remote(request: Request):
 @app.get("/tv", response_class=HTMLResponse)
 async def get_tv_splash(request: Request):
     local_ip = get_local_ip()
-    remote_url = f"http://{local_ip}:8000/"
+    remote_url = f"http://{local_ip}:{SERVER_PORT}/"
     qr_img_url = generate_qr_code(remote_url)
     return templates.TemplateResponse(
         request=request,
@@ -1165,7 +1170,7 @@ if __name__ == "__main__":
     host_ip = get_local_ip()
     print(f"\n=======================================================")
     print(f"   🎤 AI Karaoke Web App & Player (RTX 4060 CUDA)")
-    print(f"   📱 Mobile Remote UI : http://{host_ip}:8000/")
-    print(f"   📺 TV Splash Display : http://{host_ip}:8000/tv")
+    print(f"   📱 Mobile Remote UI : http://{host_ip}:{SERVER_PORT}/")
+    print(f"   📺 TV Splash Display : http://{host_ip}:{SERVER_PORT}/tv")
     print(f"=======================================================\n")
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("main:app", host=SERVER_HOST, port=SERVER_PORT, reload=False)

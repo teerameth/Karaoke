@@ -10,6 +10,43 @@ A full-stack, AI-powered local Karaoke Web App and Player designed for Ubuntu Li
 
 ---
 
+## 🚀 Run It
+
+```bash
+cd /home/teera/Documents/Github/Karaoke
+./venv/bin/python main.py
+```
+
+> First time on this machine? Run `./setup.sh` once first — see [Quick Start Guide](#-quick-start-guide).
+> Always launch with `./venv/bin/python`, **not** system `python`: the virtualenv holds the
+> CUDA-enabled separator and an up-to-date `yt-dlp`.
+
+Then open the two entry points in a browser:
+
+| | Entry point | Open this | What it is |
+|---|---|---|---|
+| 📺 | **TV Display** | **http://localhost:8000/tv** | Open on the screen wired to the TV and press **F11** for fullscreen. Shows the join QR code, Now-Playing HUD, and the live pitch ribbon. |
+| 📱 | **Mobile Remote** | **http://localhost:8000/** | Search • Queue • Library • Add • Audio. This is the control surface for everyone. |
+
+**Guests join from their phones** over the same Wi-Fi using the host's LAN address — either
+scan the QR code on the TV, or type the URL the server prints at startup:
+
+```
+=======================================================
+   🎤 AI Karaoke Web App & Player (RTX 4060 CUDA)
+   📱 Mobile Remote UI : http://192.168.0.12:8000/
+   📺 TV Splash Display : http://192.168.0.12:8000/tv
+=======================================================
+```
+
+Look the address up any time with `hostname -I | awk '{print $1}'`. The server listens on
+`0.0.0.0:8000`, so if phones cannot reach it, open the port with `sudo ufw allow 8000/tcp`.
+
+Stop the server with **Ctrl+C**. Playing a song also opens a fullscreen MPV window on the
+primary display — that is the actual video output; the `/tv` page is the backdrop behind it.
+
+---
+
 ## ✨ Features
 
 - ⚡ **CUDA AI Vocal Separation:** Background worker leverages `audio-separator` with ONNX Runtime GPU / CUDA on NVIDIA RTX GPUs (e.g. RTX 4060) to isolate vocals in ~15–20 seconds per song using the `UVR_MDXNET_KARA_2` model.
@@ -151,22 +188,20 @@ print('AI Model Cached Successfully!')
 
 ## 🎮 Running the Application
 
-### Start the Karaoke Server
-Activate the virtual environment and start `main.py`:
+The launch command and both browser entry points are at the top of this file:
+**[🚀 Run It](#-run-it)**.
+
+### Changing the port
+
+Set `KARAOKE_PORT` (and optionally `KARAOKE_HOST`) — no code edit needed:
 
 ```bash
-cd /home/teera/Documents/Github/Karaoke
-./venv/bin/python main.py
+KARAOKE_PORT=9000 ./venv/bin/python main.py
 ```
 
-The console will display the server network addresses:
-```
-=======================================================
-   🎤 AI Karaoke Web App & Player (RTX 4060 CUDA)
-   📱 Mobile Remote UI : http://192.168.0.17:8000/
-   📺 TV Splash Display : http://192.168.0.17:8000/tv
-=======================================================
-```
+The startup banner, the join QR code and both entry-point URLs all derive from
+`SERVER_PORT` in [main.py](main.py), so they follow automatically. The QR code is
+regenerated from the host's live LAN address on every page load.
 
 ---
 
@@ -187,9 +222,10 @@ The console will display the server network addresses:
 - Set your **Singer Nickname** at the top (e.g. `Singer #42` or `Alex`).
 
 ### 3. Adding & Queuing Songs
-- **Search YouTube:** Type song name or artist into the search bar (with live auto-complete). Tap **"Queue"** on any song.
-- **Direct YouTube URL:** Switch to the **"Direct URL"** tab and paste any YouTube link.
-- **Local File Upload:** Switch to the **"Upload File"** tab to upload MP3, WAV, FLAC, MP4, or MKV files directly from your phone.
+- **Search YouTube:** Type song name or artist into the **Search** tab. Tap **"Queue"** on any song. Results already in the cache are marked **⚡ CACHED** and start instantly.
+- **Direct YouTube URL:** Open the **Add** tab and paste any YouTube link.
+- **Local File Upload:** Also in the **Add** tab — upload MP3, WAV, FLAC, MP4, or MKV files directly from your phone.
+- **Sing it again:** The **Library** tab re-queues any previously sung song with one tap, with no download or AI processing.
 
 ### 4. Background AI Processing
 - As soon as a song is queued, the background worker downloads the video, runs AI vocal separation on the RTX 4060 GPU with CUDA, and remuxes it into a dual-track container.
