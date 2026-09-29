@@ -25,19 +25,22 @@ def detect_song_language(title: str, artist: str = "") -> Optional[str]:
         return "zh"
     return None
 
-# Dynamic NVIDIA CUDA & cuDNN library preloader for 100% GPU acceleration
-_venv_nvidia = Path(__file__).resolve().parent / "venv" / "lib"
-for _lib_dir in _venv_nvidia.glob("python*/site-packages/nvidia/*/lib"):
-    if _lib_dir.is_dir():
-        _lib_str = str(_lib_dir)
-        _curr_ld = os.environ.get("LD_LIBRARY_PATH", "")
-        if _lib_str not in _curr_ld:
-            os.environ["LD_LIBRARY_PATH"] = f"{_lib_str}:{_curr_ld}" if _curr_ld else _lib_str
-        for _so in sorted(_lib_dir.glob("*.so*"), key=lambda x: len(x.name)):
-            try:
-                ctypes.CDLL(str(_so), mode=ctypes.RTLD_GLOBAL)
-            except Exception:
-                pass
+# Dynamic NVIDIA CUDA & cuDNN library preloader for Linux GPU acceleration
+if sys.platform != "darwin":
+    _venv_nvidia = Path(__file__).resolve().parent / "venv" / "lib"
+    for _lib_dir in _venv_nvidia.glob("python*/site-packages/nvidia/*/lib"):
+        if _lib_dir.is_dir():
+            _lib_str = str(_lib_dir)
+            _curr_ld = os.environ.get("LD_LIBRARY_PATH", "")
+            if _lib_str not in _curr_ld:
+                os.environ["LD_LIBRARY_PATH"] = f"{_lib_str}:{_curr_ld}" if _curr_ld else _lib_str
+            for _so in sorted(_lib_dir.glob("*.so*"), key=lambda x: len(x.name)):
+                try:
+                    ctypes.CDLL(str(_so), mode=ctypes.RTLD_GLOBAL)
+                except Exception:
+                    pass
+
+from backend import probe_backend, get_used_backend
 
 from library import (
     library,
@@ -232,10 +235,11 @@ class KaraokeWorker:
             logger.error(f"Failed to save persistent queue: {e}")
 
     def _init_separator(self):
-        """Initializes and prewarms the audio-separator instance with CUDA."""
+        """Initializes and prewarms the audio-separator instance with detected hardware acceleration."""
         try:
             from audio_separator.separator import Separator
-            logger.info("Initializing persistent audio-separator on GPU/CUDA...")
+            detected = probe_backend().get("detected_backend", "CPU")
+            logger.info(f"Initializing persistent audio-separator on {detected}...")
             self._separator_instance = Separator(
                 model_file_dir=str(MODELS_DIR),
                 output_dir=str(SEPARATED_DIR),
@@ -244,7 +248,8 @@ class KaraokeWorker:
             )
             # Preload default karaoke separation model
             self._separator_instance.load_model(model_filename=self._current_model_name)
-            logger.info(f"Loaded audio separation model: {self._current_model_name}")
+            backend_used = get_used_backend(self._separator_instance)
+            logger.info(f"Loaded audio separation model: {self._current_model_name} on {backend_used}")
         except Exception as e:
             logger.error(f"Failed to initialize preloaded audio-separator: {e}. Will lazily initialize upon need.", exc_info=True)
             self._separator_instance = None
@@ -487,7 +492,7 @@ class KaraokeWorker:
             song.original_audio_path = orig_audio
 
             # -------------------------------------------------------------
-            # STEP B: AI Vocal & Instrumental Isolation (CUDA Accelerated)
+            # STEP B: AI Vocal & Instrumental Isolation
             # -------------------------------------------------------------
             song.status = "SEPARATING"
             song.progress = 40
@@ -499,7 +504,8 @@ class KaraokeWorker:
                 inst_audio, voc_audio = cached_inst, cached_voc
                 logger.info(f"[CACHE] Skipping AI separation; reusing stems for {key}")
             else:
-                song.status_text = "AI Isolating instrumental track (CUDA RTX 4060)..."
+                backend = get_used_backend(self._separator_instance)
+                song.status_text = f"AI Isolating instrumental track ({backend})..."
                 await self.notify_update()
                 inst_audio, voc_audio = await self._isolate_vocal_and_instrumental(orig_audio, key)
 
@@ -838,7 +844,7 @@ class KaraokeWorker:
         return audio_out
 
     async def _isolate_vocal_and_instrumental(self, audio_path: str, cache_key: str) -> (str, str):
-        """Runs audio-separator with CUDA acceleration to isolate the instrumental track."""
+        """Runs audio-separator with hardware acceleration (CoreML/CUDA) to isolate the instrumental track."""
         inst_target_path = str(SEPARATED_DIR / f"{cache_key}_instrumental.wav")
         voc_target_path = str(SEPARATED_DIR / f"{cache_key}_vocals.wav")
 
@@ -847,7 +853,8 @@ class KaraokeWorker:
                 from audio_separator.separator import Separator
 
                 if self._separator_instance is None:
-                    logger.info("Initializing audio-separator instance on GPU...")
+                    detected = probe_backend().get("detected_backend", "CPU")
+                    logger.info(f"Initializing audio-separator instance on {detected}...")
                     self._separator_instance = Separator(
                         model_file_dir=str(MODELS_DIR),
                         output_dir=str(SEPARATED_DIR),
@@ -856,7 +863,8 @@ class KaraokeWorker:
                     )
                     self._separator_instance.load_model(model_filename=self._current_model_name)
 
-                logger.info(f"Running GPU AI separation on {audio_path} using model {self._current_model_name}...")
+                backend = get_used_backend(self._separator_instance)
+                logger.info(f"Running {backend} AI separation on {audio_path} using model {self._current_model_name}...")
                 
                 output_files = self._separator_instance.separate(
                     audio_path,
@@ -865,7 +873,7 @@ class KaraokeWorker:
                         "Instrumental": f"{cache_key}_instrumental",
                     }
                 )
-                logger.info(f"GPU separation produced outputs: {output_files}")
+                logger.info(f"{backend} separation produced outputs: {output_files}")
 
                 # Locate files in output directory
                 inst_file = None
@@ -902,7 +910,8 @@ class KaraokeWorker:
         inst_path, voc_path = await loop.run_in_executor(None, _run_separation_thread)
 
         if inst_path and os.path.exists(inst_path):
-            logger.info(f"CUDA AI separation successful: {inst_path}")
+            backend = get_used_backend(self._separator_instance)
+            logger.info(f"{backend} AI separation successful: {inst_path}")
             return inst_path, (voc_path or audio_path)
 
         # -------------------------------------------------------------

@@ -13,19 +13,22 @@ import ctypes
 from typing import Dict, List, Optional, Set
 from pathlib import Path
 
-# Dynamic NVIDIA CUDA & cuDNN library preloader for 100% GPU acceleration
-_venv_nvidia = Path(__file__).resolve().parent / "venv" / "lib"
-for _lib_dir in _venv_nvidia.glob("python*/site-packages/nvidia/*/lib"):
-    if _lib_dir.is_dir():
-        _lib_str = str(_lib_dir)
-        _curr_ld = os.environ.get("LD_LIBRARY_PATH", "")
-        if _lib_str not in _curr_ld:
-            os.environ["LD_LIBRARY_PATH"] = f"{_lib_str}:{_curr_ld}" if _curr_ld else _lib_str
-        for _so in sorted(_lib_dir.glob("*.so*"), key=lambda x: len(x.name)):
-            try:
-                ctypes.CDLL(str(_so), mode=ctypes.RTLD_GLOBAL)
-            except Exception:
-                pass
+# Dynamic NVIDIA CUDA & cuDNN library preloader for Linux GPU acceleration
+if sys.platform != "darwin":
+    _venv_nvidia = Path(__file__).resolve().parent / "venv" / "lib"
+    for _lib_dir in _venv_nvidia.glob("python*/site-packages/nvidia/*/lib"):
+        if _lib_dir.is_dir():
+            _lib_str = str(_lib_dir)
+            _curr_ld = os.environ.get("LD_LIBRARY_PATH", "")
+            if _lib_str not in _curr_ld:
+                os.environ["LD_LIBRARY_PATH"] = f"{_lib_str}:{_curr_ld}" if _curr_ld else _lib_str
+            for _so in sorted(_lib_dir.glob("*.so*"), key=lambda x: len(x.name)):
+                try:
+                    ctypes.CDLL(str(_so), mode=ctypes.RTLD_GLOBAL)
+                except Exception:
+                    pass
+
+from backend import probe_backend
 
 import qrcode
 import uvicorn
