@@ -13,13 +13,20 @@ A full-stack, AI-powered local Karaoke Web App and Player designed for Ubuntu Li
 ## 🚀 Run It
 
 ```bash
-cd /home/teera/Documents/Github/Karaoke
+# On Linux:
+./setup.sh
+
+# On macOS (Apple Silicon):
+brew install ffmpeg mpv node uv
+./setup-macos.sh
+
+# Launch:
 ./venv/bin/python main.py
 ```
 
-> First time on this machine? Run `./setup.sh` once first — see [Quick Start Guide](#-quick-start-guide).
+> First time on this machine? Run `./setup-macos.sh` on macOS or `./setup.sh` on Linux — see [Quick Start Guide](#-quick-start-guide).
 > Always launch with `./venv/bin/python`, **not** system `python`: the virtualenv holds the
-> CUDA-enabled separator and an up-to-date `yt-dlp`.
+> hardware-accelerated separator (CoreML on Apple Silicon, CUDA on Linux) and an up-to-date `yt-dlp`.
 
 Then open the two entry points in a browser:
 
@@ -150,11 +157,17 @@ usual download + separation time.
 
 ## 🚀 Quick Start Guide
 
-### 1. Clone & Run Automated Setup
-Run the automated installation script to set up the Python virtual environment, install PyTorch with CUDA, install `audio-separator` with ONNX Runtime GPU acceleration, and preload the AI model:
+### 1. Automated Setup
 
+#### On macOS (Apple Silicon / CoreML):
 ```bash
-cd /home/teera/Documents/Github/Karaoke
+brew install ffmpeg mpv node uv
+chmod +x setup-macos.sh
+./setup-macos.sh
+```
+
+#### On Linux (Ubuntu / NVIDIA RTX CUDA):
+```bash
 chmod +x setup.sh
 ./setup.sh
 ```
