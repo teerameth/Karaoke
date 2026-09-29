@@ -94,6 +94,46 @@ def find_ytdlp_binary() -> str:
     return shutil.which("yt-dlp") or "yt-dlp"
 
 
+def has_videotoolbox() -> bool:
+    """Checks whether FFmpeg has h264_videotoolbox encoder available."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        proc = subprocess.run(["ffmpeg", "-encoders"], capture_output=True, text=True, timeout=3.0)
+        return "h264_videotoolbox" in (proc.stdout or "")
+    except Exception:
+        return False
+
+
+def has_drawtext() -> bool:
+    """Checks whether FFmpeg has drawtext filter available."""
+    try:
+        proc = subprocess.run(["ffmpeg", "-filters"], capture_output=True, text=True, timeout=3.0)
+        return "drawtext" in (proc.stdout or "")
+    except Exception:
+        return False
+
+
+def get_h264_encode_args(prefer_hardware: bool = True, target_bitrate: str = "4000k") -> List[str]:
+    """
+    Returns H.264 video encoding arguments.
+    Uses h264_videotoolbox on macOS when available, otherwise libx264.
+    """
+    if prefer_hardware and has_videotoolbox():
+        return [
+            "-c:v", "h264_videotoolbox",
+            "-b:v", target_bitrate,
+            "-pix_fmt", "yuv420p",
+        ]
+    return [
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "20",
+        "-pix_fmt", "yuv420p",
+    ]
+
+
+
 class SongItem:
     def __init__(
         self,
@@ -772,8 +812,9 @@ class KaraokeWorker:
                             + list(DOWNLOAD_DIR.glob(f"{song.cache_key}*.webp")))
         thumb_path = str(thumb_candidates[0]) if thumb_candidates else None
 
+        enc_args = get_h264_encode_args(prefer_hardware=True, target_bitrate="3000k")
         if thumb_path and os.path.exists(thumb_path):
-            logger.info(f"Media '{media_path}' is audio-only. Using thumbnail still image '{thumb_path}' for video stream...")
+            logger.info(f"Media '{media_path}' is audio-only. Using thumbnail still image '{thumb_path}' (encoder: {enc_args[1]})...")
             gen_cmd = [
                 "ffmpeg",
                 "-y",
@@ -784,28 +825,26 @@ class KaraokeWorker:
                 "-filter_complex", "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=0x0a0a1a[v]",
                 "-map", "[v]",
                 "-map", "1:a",
-                "-c:v", "libx264",
-                "-preset", "ultrafast",
-                "-tune", "stillimage",
-                "-pix_fmt", "yuv420p",
+                *enc_args,
                 "-c:a", "copy",
                 "-shortest",
                 video_out,
             ]
         else:
-            logger.info(f"Media '{media_path}' is audio-only. Generating branded color visualizer stream...")
+            logger.info(f"Media '{media_path}' is audio-only. Generating branded color visualizer stream (encoder: {enc_args[1]})...")
             safe_title = song.title.replace("'", "").replace(":", "-")[:40]
             safe_artist = song.artist.replace("'", "").replace(":", "-")[:40]
+            vf_args = []
+            if has_drawtext():
+                vf_args = ["-vf", f"drawtext=text='{safe_title}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2-40,drawtext=text='{safe_artist}':fontcolor=0x00f2fe:fontsize=32:x=(w-text_w)/2:y=(h-text_h)/2+40"]
             gen_cmd = [
                 "ffmpeg",
                 "-y",
                 "-f", "lavfi",
                 "-i", "color=c=0x0a0a1a:s=1920x1080:r=30",
                 "-i", media_path,
-                "-vf", f"drawtext=text='{safe_title}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2-40,drawtext=text='{safe_artist}':fontcolor=0x00f2fe:fontsize=32:x=(w-text_w)/2:y=(h-text_h)/2+40",
-                "-c:v", "libx264",
-                "-preset", "ultrafast",
-                "-pix_fmt", "yuv420p",
+                *vf_args,
+                *enc_args,
                 "-c:a", "copy",
                 "-shortest",
                 video_out,
@@ -814,7 +853,51 @@ class KaraokeWorker:
         proc_gen = await asyncio.create_subprocess_exec(
             *gen_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        await proc_gen.communicate()
+        _, stderr_gen = await proc_gen.communicate()
+
+        # Fallback to libx264 if hardware encoder failed
+        if (proc_gen.returncode != 0 or not os.path.exists(video_out)) and enc_args[1] != "libx264":
+            logger.warning(f"Hardware encoder {enc_args[1]} failed ({stderr_gen.decode()}). Falling back to libx264...")
+            fallback_enc = get_h264_encode_args(prefer_hardware=False)
+            if thumb_path and os.path.exists(thumb_path):
+                gen_cmd_fb = [
+                    "ffmpeg",
+                    "-y",
+                    "-loop", "1",
+                    "-framerate", "2",
+                    "-i", thumb_path,
+                    "-i", media_path,
+                    "-filter_complex", "[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=0x0a0a1a[v]",
+                    "-map", "[v]",
+                    "-map", "1:a",
+                    *fallback_enc,
+                    "-c:a", "copy",
+                    "-shortest",
+                    video_out,
+                ]
+            else:
+                safe_title = song.title.replace("'", "").replace(":", "-")[:40]
+                safe_artist = song.artist.replace("'", "").replace(":", "-")[:40]
+                vf_args_fb = []
+                if has_drawtext():
+                    vf_args_fb = ["-vf", f"drawtext=text='{safe_title}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2-40,drawtext=text='{safe_artist}':fontcolor=0x00f2fe:fontsize=32:x=(w-text_w)/2:y=(h-text_h)/2+40"]
+                gen_cmd_fb = [
+                    "ffmpeg",
+                    "-y",
+                    "-f", "lavfi",
+                    "-i", "color=c=0x0a0a1a:s=1920x1080:r=30",
+                    "-i", media_path,
+                    *vf_args_fb,
+                    *fallback_enc,
+                    "-c:a", "copy",
+                    "-shortest",
+                    video_out,
+                ]
+            proc_fb = await asyncio.create_subprocess_exec(
+                *gen_cmd_fb, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            await proc_fb.communicate()
+
         if os.path.exists(video_out):
             return video_out
         return media_path
@@ -1099,11 +1182,9 @@ class KaraokeWorker:
                     "-disposition:s:0", "default",
                 ])
 
+            enc_args = get_h264_encode_args(prefer_hardware=True, target_bitrate="4000k")
             cmd_reencode.extend([
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "20",
-                "-pix_fmt", "yuv420p",
+                *enc_args,
                 "-c:a", "aac",
                 "-b:a", "320k",
                 "-filter:a:1", "volume=3.5dB",
@@ -1114,7 +1195,46 @@ class KaraokeWorker:
             proc_re = await asyncio.create_subprocess_exec(
                 *cmd_reencode, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
-            await proc_re.communicate()
+            _, stderr_re = await proc_re.communicate()
+
+            # Second fallback: libx264 if hardware encoder failed
+            if (proc_re.returncode != 0 or not os.path.exists(mkv_output)) and enc_args[1] != "libx264":
+                logger.warning(f"Hardware remux re-encode ({enc_args[1]}) failed ({stderr_re.decode()}). Retrying with libx264 fallback...")
+                fb_enc = get_h264_encode_args(prefer_hardware=False)
+                cmd_fb = [
+                    "ffmpeg",
+                    "-y",
+                    "-i", video_path,
+                    "-i", orig_audio_path,
+                    "-i", inst_audio_path,
+                ]
+                if has_sub:
+                    cmd_fb.extend(["-i", subtitle_path])
+                cmd_fb.extend([
+                    "-map", "0:v:0?",
+                    "-map", "1:a:0",
+                    "-map", "2:a:0",
+                ])
+                if has_sub:
+                    cmd_fb.extend([
+                        "-map", "3:s:0?",
+                        "-c:s", "srt",
+                        "-metadata:s:s:0", "title=Karaoke Subtitles",
+                        "-disposition:s:0", "default",
+                    ])
+                cmd_fb.extend([
+                    *fb_enc,
+                    "-c:a", "aac",
+                    "-b:a", "320k",
+                    "-filter:a:1", "volume=3.5dB",
+                    "-metadata:s:a:0", "title=Guide Vocals",
+                    "-metadata:s:a:1", "title=Instrumental (Karaoke)",
+                    mkv_output,
+                ])
+                proc_fb = await asyncio.create_subprocess_exec(
+                    *cmd_fb, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+                )
+                await proc_fb.communicate()
 
         if not os.path.exists(mkv_output):
             raise RuntimeError(f"Failed to generate remuxed karaoke MKV: {mkv_output}")

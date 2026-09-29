@@ -243,12 +243,13 @@ class MPVController:
             logger.info(f"Spawning MPV player ({mpv_bin}) on primary display with karaoke subtitles...")
 
             env = os.environ.copy()
-            if "DISPLAY" not in env:
+            if sys.platform != "darwin" and "DISPLAY" not in env:
                 env["DISPLAY"] = ":0"
 
             cmd = [
                 mpv_bin,
                 "--idle=yes",
+                "--hwdec=auto",
                 f"--input-ipc-server={self.ipc_path}",
                 "--fs",
                 "--keep-open=yes",
