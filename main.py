@@ -662,10 +662,27 @@ async def get_tv_splash(request: Request):
     local_ip = get_local_ip()
     remote_url = f"http://{local_ip}:{SERVER_PORT}/"
     qr_img_url = generate_qr_code(remote_url)
+    backend_info = probe_backend()
+    if backend_info["detected_backend"] == "CoreML":
+        hardware_title = f"Apple Silicon ({backend_info['machine']}) • CoreML Instrumental Separation & MPV Player"
+        hardware_badge = "Apple CoreML / MPS Engine"
+    elif backend_info["detected_backend"] == "CUDA":
+        hardware_title = "NVIDIA RTX GPU • CUDA Instrumental Separation & MPV Player"
+        hardware_badge = "NVIDIA CUDA 12.x / 13.x"
+    else:
+        hardware_title = f"CPU Mode ({backend_info['machine']}) • AI Instrumental Separation & MPV Player"
+        hardware_badge = f"CPU Engine ({backend_info['machine']})"
+
     return templates.TemplateResponse(
         request=request,
         name="tv.html",
-        context={"local_ip": local_ip, "remote_url": remote_url, "qr_code_url": qr_img_url},
+        context={
+            "local_ip": local_ip,
+            "remote_url": remote_url,
+            "qr_code_url": qr_img_url,
+            "hardware_title": hardware_title,
+            "hardware_badge": hardware_badge,
+        },
     )
 
 
@@ -1076,6 +1093,7 @@ async def get_audio_devices():
         "settings": config.to_dict(),
         "mpv_current_output": mpv_player.get_audio_device(),
         "scoring": scorer.snapshot(),
+        "backend": probe_backend(),
     }
 
 
@@ -1181,8 +1199,11 @@ async def websocket_endpoint(websocket: WebSocket):
 
 if __name__ == "__main__":
     host_ip = get_local_ip()
+    backend_info = probe_backend()
+    label = backend_info.get("device_label", "CPU Mode")
     print(f"\n=======================================================")
-    print(f"   🎤 AI Karaoke Web App & Player (RTX 4060 CUDA)")
+    print(f"   🎤 AI Karaoke Web App & Player")
+    print(f"   ⚡ Acceleration      : {label}")
     print(f"   📱 Mobile Remote UI : http://{host_ip}:{SERVER_PORT}/")
     print(f"   📺 TV Splash Display : http://{host_ip}:{SERVER_PORT}/tv")
     print(f"=======================================================\n")

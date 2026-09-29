@@ -539,7 +539,7 @@
                 <i class="fa-solid fa-microphone-lines"></i> AI KARAOKE LOUNGE
             </div>
             <div class="tv-hero-subtitle">
-                NVIDIA RTX 4060 GPU • CUDA Instrumental Separation & MPV Player
+                {{ hardware_title | default("Hardware-Accelerated Instrumental Separation & MPV Player") }}
             </div>
 
             <div class="splash-grid">
@@ -576,7 +576,7 @@
             </div>
 
             <div class="hardware-badge">
-                <span><i class="fa-solid fa-microchip" style="color: var(--accent-emerald);"></i> NVIDIA CUDA 12.x / 13.x</span>
+                <span><i class="fa-solid fa-microchip" style="color: var(--accent-emerald);"></i> {{ hardware_badge | default("AI Hardware Acceleration") }}</span>
                 <span>•</span>
                 <span><i class="fa-solid fa-bolt" style="color: var(--accent-cyan);"></i> SOTA AI Vocal Remover</span>
                 <span>•</span>
