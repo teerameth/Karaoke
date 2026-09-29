@@ -5,6 +5,8 @@ import threading
 from pathlib import Path
 from typing import Any, Dict
 
+import sys
+
 logger = logging.getLogger("karaoke.config")
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -13,8 +15,8 @@ SETTINGS_FILE = BASE_DIR / "storage" / "settings.json"
 DEFAULTS: Dict[str, Any] = {
     # Audio routing
     "audio_output_device": "",      # mpv audio-device name ("" = mpv autodetect)
-    "audio_input_device": "",       # pulse source name / alsa hw id ("" = system default)
-    "audio_input_backend": "pulse",  # "pulse" | "alsa"
+    "audio_input_device": "",       # pulse source name / alsa hw id / avfoundation index ("" = system default)
+    "audio_input_backend": "avfoundation" if sys.platform == "darwin" else "pulse",  # "pulse" | "alsa" | "avfoundation"
 
     # Live vocal scoring
     "scoring_enabled": True,
@@ -43,6 +45,13 @@ class AppConfig:
                     stored = json.load(f)
                 if isinstance(stored, dict):
                     self._data.update({k: v for k, v in stored.items() if k in DEFAULTS})
+                if sys.platform == "darwin" and self._data.get("audio_input_backend") in ("pulse", "alsa"):
+                    logger.info(
+                        f"Detected persisted Linux audio backend '{self._data.get('audio_input_backend')}' "
+                        f"on macOS. Resetting to macOS default microphone ('avfoundation')."
+                    )
+                    self._data["audio_input_backend"] = "avfoundation"
+                    self._data["audio_input_device"] = ""
                 logger.info(f"Loaded settings from {self.path}")
         except Exception as e:
             logger.error(f"Failed to load settings: {e}")

@@ -1089,11 +1089,20 @@ async def set_audio_devices(payload: dict):
         mpv_player.set_audio_device(device_name)
         changed["audio_output_device"] = device_name
 
-    if "audio_input_device" in payload:
-        device_id = payload.get("audio_input_device") or ""
-        backend = payload.get("audio_input_backend") or "pulse"
+    if "audio_input_device" in payload or "audio_input_backend" in payload:
+        device_id = payload.get("audio_input_device", config.get("audio_input_device", ""))
+        default_backend = "avfoundation" if sys.platform == "darwin" else "pulse"
+        backend = payload.get("audio_input_backend") or default_backend
+        if sys.platform == "darwin" and backend in ("pulse", "alsa"):
+            logger.info(
+                f"Audio input backend '{backend}' not supported on macOS. "
+                "Returning to system default microphone ('avfoundation')."
+            )
+            backend = "avfoundation"
+            device_id = ""
         config.update({"audio_input_device": device_id, "audio_input_backend": backend})
         changed["audio_input_device"] = device_id
+        changed["audio_input_backend"] = backend
         # Reopen the capture stream on the newly chosen microphone
         scorer.restart_capture()
 

@@ -7,6 +7,7 @@ Inputs are enumerated through PulseAudio/PipeWire (`pactl`), falling back to raw
 (`arecord -l`) on systems without a sound server.
 """
 import re
+import sys
 import shutil
 import logging
 import subprocess
@@ -108,6 +109,47 @@ def _alsa_sources() -> List[dict]:
     return devices
 
 
+def _avfoundation_sources(raw_output: Optional[str] = None) -> List[dict]:
+    """Parses `ffmpeg -f avfoundation -list_devices true -i ''` into structured input devices."""
+    if raw_output is None:
+        cmd = ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""]
+        try:
+            # ffmpeg writes device list to stderr and exits with a nonzero status
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=4.0)
+            raw_output = (proc.stderr or "") + "\n" + (proc.stdout or "")
+        except Exception as e:
+            logger.debug(f"Failed to query AVFoundation devices: {e}")
+            return []
+
+    devices: List[dict] = []
+    in_audio_section = False
+
+    for line in raw_output.splitlines():
+        line_clean = line.strip()
+        if "AVFoundation audio devices:" in line_clean:
+            in_audio_section = True
+            continue
+        elif "AVFoundation video devices:" in line_clean or line_clean.startswith("Error opening"):
+            in_audio_section = False
+            continue
+
+        if in_audio_section:
+            match = re.search(r"\[(\d+)\]\s+(.+)$", line_clean)
+            if match:
+                dev_idx, dev_name = match.group(1), match.group(2).strip()
+                devices.append({
+                    "id": dev_idx,
+                    "name": dev_name,
+                    "description": dev_name,
+                    "backend": "avfoundation",
+                    "is_monitor": False,
+                    "is_default": dev_idx == "0",
+                    "state": "",
+                })
+
+    return devices
+
+
 def list_input_devices(include_monitors: bool = True) -> List[dict]:
     """
     Returns every capture device the host can record from, real microphones first.
@@ -115,21 +157,25 @@ def list_input_devices(include_monitors: bool = True) -> List[dict]:
     useful for testing scoring without a physical mic plugged in.
     """
     devices: List[dict] = []
-    if _have("pactl"):
-        devices = _pulse_sources()
-    if not devices and _have("arecord"):
-        devices = _alsa_sources()
+    if sys.platform == "darwin":
+        devices = _avfoundation_sources()
+    else:
+        if _have("pactl"):
+            devices = _pulse_sources()
+        if not devices and _have("arecord"):
+            devices = _alsa_sources()
 
     if not include_monitors:
         devices = [d for d in devices if not d["is_monitor"]]
 
     devices.sort(key=lambda d: (d["is_monitor"], not d["is_default"], d["description"].lower()))
 
+    default_backend = "avfoundation" if sys.platform == "darwin" else ("pulse" if _have("pactl") else "alsa")
     system_default = {
         "id": "",
         "name": "",
         "description": "System Default Microphone",
-        "backend": "pulse" if _have("pactl") else "alsa",
+        "backend": default_backend,
         "is_monitor": False,
         "is_default": True,
         "state": "",
@@ -140,9 +186,21 @@ def list_input_devices(include_monitors: bool = True) -> List[dict]:
 def capture_command(device_id: str, backend: str = "pulse", sample_rate: int = 16000,
                     channels: int = 1) -> List[str]:
     """Builds the ffmpeg command that streams raw mono PCM from a capture device."""
-    if backend == "alsa" or (backend != "pulse" and not _have("pactl")):
+    extra_flags: List[str] = []
+
+    if backend == "avfoundation" or (backend not in ("pulse", "alsa") and sys.platform == "darwin"):
+        if not device_id or device_id in ("", "default", ":default"):
+            target_input = ":default"
+        elif device_id.startswith(":"):
+            target_input = device_id
+        else:
+            target_input = f":{device_id}"
+        input_args = ["-f", "avfoundation", "-i", target_input]
+    elif backend == "alsa" or (backend != "pulse" and not _have("pactl")):
+        extra_flags = ["-fragment_size", "1024"]
         input_args = ["-f", "alsa", "-i", device_id or "default"]
     else:
+        extra_flags = ["-fragment_size", "1024"]
         input_args = ["-f", "pulse", "-i", device_id or "default"]
 
     return [
@@ -150,8 +208,7 @@ def capture_command(device_id: str, backend: str = "pulse", sample_rate: int = 1
         "-hide_banner",
         "-loglevel", "error",
         "-nostdin",
-        # Keep the capture buffer tiny so scoring reacts to the singer immediately
-        "-fragment_size", "1024",
+        *extra_flags,
         *input_args,
         "-ac", str(channels),
         "-ar", str(sample_rate),
