@@ -360,9 +360,9 @@ class MPVController:
         """Applies current audio mode (guide, instrumental, or lower vocal mix) to MPV with loudness compensation."""
         if self.audio_mode == "guide":
             self.current_aid = 1
-            self.send_command(["set_property", "lavfi-complex", ""])
-            self.send_command(["set_property", "aid", 1])
-            logger.info("MPV IPC: Audio mode -> Full Vocal Guide (aid 1)")
+            r_l = self.send_command(["set_property", "lavfi-complex", ""])
+            r_a = self.send_command(["set_property", "aid", 1])
+            logger.info(f"MPV IPC: Audio mode -> Full Vocal Guide (aid 1) [lavfi={r_l}, aid={r_a}]")
         elif self.audio_mode == "instrumental":
             self.current_aid = 2
             # Apply +3.2dB (1.45x) gain compensation so non-vocal instrumental loudness matches the original commercial mix
@@ -843,6 +843,7 @@ async def upload_local_file(file: UploadFile = File(...), requested_by: str = Fo
     with open(dest_path, "wb") as f:
         shutil.copyfileobj(file.file, f)
 
+    cache_key = make_cache_key("file", str(dest_path))
     song = SongItem(
         song_id=song_id,
         title=file.filename.rsplit(".", 1)[0],
@@ -852,6 +853,7 @@ async def upload_local_file(file: UploadFile = File(...), requested_by: str = Fo
         thumbnail="",
         duration="Local",
         requested_by=requested_by,
+        cache_key=cache_key,
     )
     worker.add_song(song)
     await broadcast_state()

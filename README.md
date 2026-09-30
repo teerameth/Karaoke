@@ -1,12 +1,12 @@
 # 🎤 AI-Powered Local Karaoke Web App & Player
 
-[![Platform: Ubuntu Linux](https://img.shields.io/badge/Platform-Ubuntu%2022.04%20%7C%2024.04-orange.svg)](https://ubuntu.com/)
-[![CUDA: 12.x / 13.x](https://img.shields.io/badge/CUDA-RTX%204060%20GPU-76B900.svg)](https://developer.nvidia.com/cuda-zone)
+[![Platform: macOS & Ubuntu Linux](https://img.shields.io/badge/Platform-macOS%20%7C%20Ubuntu%20Linux-orange.svg)](https://github.com)
+[![Hardware Acceleration: Apple Silicon & NVIDIA CUDA](https://img.shields.io/badge/Acceleration-CoreML%20%2F%20MPS%20%7C%20CUDA-76B900.svg)](https://developer.apple.com/machine-learning/core-ml/)
 [![AI Engine: UVR MDX-Net](https://img.shields.io/badge/AI%20Model-UVR__MDXNET__KARA__2-blue.svg)](https://github.com/TRvlvr/application_audio_separator)
 [![Player: MPV IPC](https://img.shields.io/badge/Player-MPV%20Dual--Track-purple.svg)](https://mpv.io/)
 [![Interface: Cyber--Dark KTV](https://img.shields.io/badge/UI-Cyber--Dark%20KTV-cyan.svg)](https://fastapi.tiangolo.com/)
 
-A full-stack, AI-powered local Karaoke Web App and Player designed for Ubuntu Linux with NVIDIA RTX GPU acceleration. Guests can connect to the local Wi-Fi, scan the QR code on the TV screen, search YouTube, and queue songs from their phones. The background worker isolates the vocals using CUDA AI, remuxes the audio into dual-track streams, and plays the video on the TV screen with **instant, zero-latency vocal guide switching**.
+A full-stack, AI-powered local Karaoke Web App and Player designed for Apple Silicon macOS (with CoreML / VideoToolbox acceleration) and Ubuntu Linux (with NVIDIA RTX CUDA acceleration). Guests can connect to the local Wi-Fi, scan the QR code on the TV screen, search YouTube, and queue songs from their phones. The background worker isolates the vocals using hardware-accelerated AI, remuxes the audio into dual-track streams, and plays the video on the TV screen with **instant, zero-latency vocal guide switching**.
 
 ---
 
@@ -40,7 +40,8 @@ scan the QR code on the TV, or type the URL the server prints at startup:
 
 ```
 =======================================================
-   🎤 AI Karaoke Web App & Player (RTX 4060 CUDA)
+   🎤 AI Karaoke Web App & Player
+   ⚡ Acceleration      : Apple Silicon (CoreML)
    📱 Mobile Remote UI : http://192.168.0.12:8000/
    📺 TV Splash Display : http://192.168.0.12:8000/tv
 =======================================================
@@ -56,15 +57,15 @@ primary display — that is the actual video output; the `/tv` page is the backd
 
 ## ✨ Features
 
-- ⚡ **CUDA AI Vocal Separation:** Background worker leverages `audio-separator` with ONNX Runtime GPU / CUDA on NVIDIA RTX GPUs (e.g. RTX 4060) to isolate vocals in ~15–20 seconds per song using the `UVR_MDXNET_KARA_2` model.
+- ⚡ **Hardware-Accelerated AI Vocal Separation:** Background worker leverages `audio-separator` with Apple Silicon CoreML (macOS arm64) or ONNX Runtime GPU / CUDA on NVIDIA RTX GPUs (Linux) to isolate vocals in ~10–20 seconds per song using the `UVR_MDXNET_KARA_2` model.
 - 🎚️ **Instant Zero-Latency Vocal Guide Toggle:** Muxes songs into dual-track MKVs (Track 1: Guide Vocals, Track 2: Instrumental). Users can toggle the vocal guide ON/OFF on their phones with **zero playback interruption or buffering** via MPV IPC.
 - 🔤 **Language-Aware Karaoke Subtitles:** Downloads synchronized YouTube closed captions and picks the track matching the song's own language (Thai captions for Thai songs, etc.), then muxes it straight into the MKV container. AI vocal transcription is intentionally disabled — only authentic captions are used.
 - 💬 **Live CC Subtitle Toggle:** Switch subtitles ON/OFF instantly from the Mobile Remote deck or view the live CC status on the TV HUD. Subtitles are styled with bold yellow karaoke text with black border.
 - 🎬 **Official MV Prioritization & Search Badges:** Search automatically prioritizes official music videos and karaoke versions with colorful badges (`OFFICIAL MV`, `KARAOKE MV`, `LYRIC VIDEO`, `OFFICIAL AUDIO`).
-- 🖼️ **Still Image Fallback for Audio Tracks:** If an official video stream is not available, the system automatically loops the high-resolution song cover thumbnail into a crisp 1080p video container.
+- 🖼️ **Still Image Fallback for Audio Tracks:** If an official video stream is not available, the system automatically loops the high-resolution song cover thumbnail into a crisp 1080p video container using hardware video encoding (`h264_videotoolbox` on macOS, `libx264` fallback).
 - 📱 **Multi-Client Mobile Remote UI:** Responsive, Cyber-Dark glassmorphic web interface accessible on any phone or laptop on the local Wi-Fi network. Includes search, live progress indicators, singer tags, seek scrubber, volume control, and song reordering.
 - 📺 **Dedicated TV / Splash Display:** Visual display mode for the living room TV (`/tv`) with audio visualizers, dynamic starfield particles, Now-Playing HUD, and on-screen QR code for guests to connect.
-- 🎬 **MPV Hardware-Accelerated Output:** Native HDMI video playback with automatic full-screen support and IPC socket control (`/tmp/mpv-karaoke.ipc`).
+- 🎬 **MPV Hardware-Accelerated Output:** Native HDMI/display video playback with hardware decoding (`--hwdec=auto` via VideoToolbox on macOS, NVDEC/VAAPI on Linux), automatic full-screen support, and IPC socket control (`/tmp/mpv-karaoke.ipc`).
 - 🔄 **Queue Management & Sing Next:** Priority "Sing Next" bump, instant "Play Now" on ready songs, retry failed downloads, track skipping, and queue persistence across server restarts.
 - ⚡ **Persistent Song Cache:** Every processed song is stored under a stable content key (YouTube video id or file hash). Re-queueing a song that has been sung before skips downloading, AI separation, remuxing and analysis entirely — it is playable **instantly**. Interrupted jobs also resume per stage instead of starting over.
 - 🗂️ **Library & Cache Manager:** Browse everything on disk from your phone with per-song size, subtitle/scoring availability, play counts and high scores. Delete individual songs, or purge unindexed leftovers from earlier sessions in one tap.
@@ -89,7 +90,7 @@ primary display — that is the actual video output; the `/tv` page is the backd
                                   +--------------v--------------+
                                   |  Background Karaoke Worker  |
                                   |  - yt-dlp + Node.js Engine  |
-                                  |  - CUDA AI Vocal Separator  |
+                                  |  - Hardware AI Separator    |
                                   |  - FFmpeg Dual-Track Muxer  |
                                   |  - Reference Pitch Analyser |
                                   +--------------+--------------+
@@ -142,15 +143,30 @@ usual download + separation time.
 ## 📋 Requirements & Prerequisites
 
 ### Hardware
-- **Operating System:** Ubuntu 22.04 / 24.04 LTS
-- **GPU:** NVIDIA GPU with CUDA support (e.g. GeForce RTX 4060 / 3060 / 4070 / etc.)
-- **Display:** Primary HDMI / external display for MPV video playback
+- **macOS:** Apple Silicon Mac (M1/M2/M3/M4/M5 series, `arm64`) with 16 GB+ unified memory.
+  - Vocal Separation runs on the Neural Engine / GPU via **CoreML**.
+  - Video decoding and encoding use **Apple VideoToolbox** hardware acceleration.
+- **Linux:** Ubuntu 22.04 / 24.04 LTS with an NVIDIA GPU (e.g. GeForce RTX 3060 / 4060 / 4070 / etc.).
+  - Vocal Separation runs on Tensor Cores via **NVIDIA CUDA**.
+  - Video decoding uses **NVDEC / VAAPI**.
+- **Display:** Primary HDMI / external TV display for MPV video playback.
 
 ### System Packages
+
+#### macOS (via Homebrew):
+```bash
+brew install ffmpeg mpv node uv
+```
+- **FFmpeg:** Installed with `avfoundation` microphone capture and `h264_videotoolbox` acceleration.
+- **MPV:** Media player with VideoToolbox hardware decoding support (`--hwdec=auto`).
+- **Node.js:** Required by `yt-dlp` for YouTube signature deciphering.
+- **uv:** Fast Python package and environment manager (selects Python 3.12).
+
+#### Linux (Ubuntu):
+```bash
+sudo apt update && sudo apt install -y ffmpeg mpv socat nodejs npm
+```
 - **Python:** 3.10, 3.11, or 3.12
-- **FFmpeg:** 5.x or 6.x (`sudo apt install ffmpeg`)
-- **MPV:** Media Player (`sudo apt install mpv socat`)
-- **Node.js:** Node 18+ or NVM (`node` is required by `yt-dlp` for YouTube signature deciphering)
 - **NVIDIA Drivers & CUDA:** Recommended driver 535+ / CUDA 12.x or 13.x
 
 ---
@@ -241,7 +257,7 @@ regenerated from the host's live LAN address on every page load.
 - **Sing it again:** The **Library** tab re-queues any previously sung song with one tap, with no download or AI processing.
 
 ### 4. Background AI Processing
-- As soon as a song is queued, the background worker downloads the video, runs AI vocal separation on the RTX 4060 GPU with CUDA, and remuxes it into a dual-track container.
+- As soon as a song is queued, the background worker downloads the video, runs hardware-accelerated AI vocal separation (CoreML on Apple Silicon, CUDA on Linux), and remuxes it into a dual-track container.
 - Real-time progress bars (`DOWNLOADING 10%` $\rightarrow$ `SEPARATING 40%` $\rightarrow$ `REMUXING 85%` $\rightarrow$ `READY 100%`) appear live on all connected devices.
 
 ### 5. Playback & In-Song Controls
@@ -302,10 +318,14 @@ Karaoke/
 ├── library.py              # Song cache index, content keys & disk housekeeping
 ├── pitch.py                # Reference melody extraction (pYIN) + live YIN detector
 ├── scoring.py              # Microphone capture & real-time scoring engine
-├── devices.py              # Audio input/output device discovery (MPV, PulseAudio, ALSA)
+├── backend.py              # Hardware acceleration probe (CoreML, CUDA, MPS)
+├── devices.py              # Audio input/output device discovery (MPV, AVFoundation, PulseAudio, ALSA)
 ├── config.py               # Persistent app settings (devices, scoring preferences)
-├── setup.sh                # Automated setup script with GPU / CUDA dependencies
-├── requirements.txt        # Python dependency manifest
+├── setup.sh                # Automated Linux setup script (GPU / CUDA dependencies)
+├── setup-macos.sh          # Automated macOS setup script (Apple Silicon / CoreML)
+├── requirements-base.txt   # Shared core application dependencies
+├── requirements.txt        # Linux CUDA dependency manifest
+├── requirements-macos.txt  # macOS CoreML dependency manifest
 ├── bin/
 │   └── mpv                 # MPV execution wrapper script
 ├── static/
@@ -371,29 +391,42 @@ cmd = [
 - Ensure Node.js is installed (`node -v`). The app automatically discovers Node.js in `PATH` or `~/.nvm/versions/node/` and passes `--js-runtimes` to `yt-dlp` to decipher YouTube's signature tokens.
 - Ensure the app is running using `./venv/bin/python main.py` so it utilizes the updated virtual environment `yt-dlp` rather than an outdated system binary.
 
-### 2. CUDA is not detected for AI Separation
-- Verify your NVIDIA driver and CUDA installation:
-  ```bash
-  nvidia-smi
-  ./venv/bin/python -c "import torch; print('CUDA Available:', torch.cuda.is_available())"
-  ```
-- Ensure `onnxruntime-gpu` is installed:
-  ```bash
-  ./venv/bin/python -c "import onnxruntime as ort; print(ort.get_available_providers())"
-  # Expected output: ['CUDAExecutionProvider', 'CPUExecutionProvider']
-  ```
+### 2. Hardware Acceleration Diagnostics (CoreML vs CUDA)
+- **On macOS (Apple Silicon):**
+  - ONNX vocal separation uses **CoreML** (`CoreMLExecutionProvider`), while PyTorch models utilize Apple Metal Performance Shaders (**MPS**). CUDA is Linux/NVIDIA only.
+  - Verify MPS and CoreML availability:
+    ```bash
+    ./venv/bin/python -c "import torch; print('MPS Available:', torch.backends.mps.is_available())"
+    ./venv/bin/python -c "import onnxruntime as ort; print('ONNX Providers:', ort.get_available_providers())"
+    # Expected output: ['CoreMLExecutionProvider', 'CPUExecutionProvider']
+    ```
+  - Verify environment info from audio-separator:
+    ```bash
+    ./venv/bin/audio-separator --env_info
+    ```
+- **On Linux (NVIDIA RTX):**
+  - Verify NVIDIA driver and CUDA installation:
+    ```bash
+    nvidia-smi
+    ./venv/bin/python -c "import torch; print('CUDA Available:', torch.cuda.is_available())"
+    ./venv/bin/python -c "import onnxruntime as ort; print(ort.get_available_providers())"
+    # Expected output: ['CUDAExecutionProvider', 'CPUExecutionProvider']
+    ```
 
 ### 3. Scoring stays at zero / the microphone bar never moves
-
-- Open the **Audio** tab, pick an explicit input device and tap *Start Test* — any ffmpeg
-  capture error is reported directly under the meter.
-- Confirm the device is readable outside the app:
-  ```bash
-  ffmpeg -f pulse -i default -t 3 -f s16le -ac 1 -ar 16000 /tmp/mic.raw
-  ```
-- Songs processed before this feature existed have no reference melody. Look for the
-  `SCORING` chip in the Library tab; if it is missing, delete that entry and re-queue the
-  song so its melody is analysed.
+- **On macOS (AVFoundation):**
+  - Ensure the Terminal / IDE (Terminal, iTerm, Codex, etc.) has microphone access under **System Settings > Privacy & Security > Microphone**.
+  - Test AVFoundation capture directly:
+    ```bash
+    ffmpeg -f avfoundation -i ":default" -t 3 -f s16le -ac 1 -ar 16000 /tmp/mic.raw
+    ```
+- **On Linux (PulseAudio / ALSA):**
+  - Confirm the device is readable:
+    ```bash
+    ffmpeg -f pulse -i default -t 3 -f s16le -ac 1 -ar 16000 /tmp/mic.raw
+    ```
+- Open the **Audio** tab, pick an explicit input device and tap *Start Test* — any ffmpeg capture error is reported directly under the meter.
+- Songs processed before scoring existed have no reference melody. Look for the `SCORING` chip in the Library tab; if it is missing, delete that entry and re-queue the song so its melody is analysed.
 
 ### 4. Scores look too high even when nobody sings
 
