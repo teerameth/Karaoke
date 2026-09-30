@@ -85,6 +85,7 @@ try:
     print('[+] Model UVR_MDXNET_KARA_2.onnx successfully cached!')
 except Exception as e:
     print('[!] Model caching note:', e)
+os._exit(0)
 "
 
 # 8. Verify Application Import
